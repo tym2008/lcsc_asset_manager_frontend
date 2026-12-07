@@ -150,7 +150,6 @@ export const LoginPage: React.FC = () => {
         </form>
 
         <div style={{ marginTop: 18, paddingTop: 12, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--text3)' }}>
-          <span>API: {API_BASE_URL || '同源代理'}</span>
           <button className="btn btn-ghost btn-sm" onClick={toggleTheme}>
             {theme === 'dark' ? '浅色模式' : '深色模式'}
           </button>
