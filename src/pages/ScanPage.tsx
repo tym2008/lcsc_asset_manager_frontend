@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
 import {
-  Camera,
-  CameraOff,
   CheckCircle2,
+  CloudDownload,
   PackagePlus,
   RotateCcw,
   ScanLine,
@@ -11,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiGet, apiPost } from '../api/client';
+import { QrCameraScanner } from '../components/QrCameraScanner';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { decodeScanText, type DecodedScan, type QrAliasMap } from '../utils/scanDecoder';
@@ -28,8 +27,6 @@ interface ScanOverview {
   recent_scans: Array<Record<string, unknown>>;
   platforms: PlatformOption[];
   qr_aliases: QrAliasMap;
-  enforce_unit_price: boolean;
-  can_view_cost: boolean;
 }
 
 interface ResolvedPartSummary {
@@ -45,8 +42,6 @@ interface ResolvedPartSummary {
   platform_id: number;
   platform_name: string;
   platform_type: string;
-  last_purchase_price: number;
-  matched_by?: string;
 }
 
 interface ScanResolveResponse {
@@ -67,8 +62,23 @@ interface ScanResolveResponse {
   platform_id?: number;
   platform_name?: string;
   platform_type?: string;
-  last_purchase_price?: number;
   matched_by?: string;
+}
+
+interface LcscLookupResult {
+  found: boolean;
+  cached?: boolean;
+  platform_part_no?: string;
+  model?: string;
+  product_name?: string;
+  package?: string;
+  brand?: string;
+  product_type?: string;
+  datasheet?: string;
+  parameters?: string;
+  image_url?: string;
+  source?: string;
+  reason?: string;
 }
 
 interface ManualPartForm {
@@ -83,10 +93,9 @@ interface ManualPartForm {
   location: string;
   purchase_url: string;
   low_stock_threshold: string;
+  datasheet: string;
   parameters: string;
   qty: string;
-  unit_cost: string;
-  is_sample: boolean;
   remark: string;
 }
 
@@ -103,10 +112,9 @@ function emptyPartForm(defaultPlatformId: number): ManualPartForm {
     location: '',
     purchase_url: '',
     low_stock_threshold: '',
+    datasheet: '',
     parameters: '',
     qty: '1',
-    unit_cost: '',
-    is_sample: false,
     remark: '',
   };
 }
@@ -144,28 +152,26 @@ export const ScanPage: React.FC = () => {
   const [createNewOnScan, setCreateNewOnScan] = useState(false);
   const [scanMode, setScanMode] = useState<'in' | 'out'>('in');
   const [scanQty, setScanQty] = useState('1');
-  const [scanUnitCost, setScanUnitCost] = useState('');
-  const [scanIsSample, setScanIsSample] = useState(false);
   const [scanRemark, setScanRemark] = useState('');
   const [scanNewForm, setScanNewForm] = useState<ManualPartForm>(() => emptyPartForm(0));
+  const [lcscFetchingScan, setLcscFetchingScan] = useState(false);
+  const [lcscStatusScan, setLcscStatusScan] = useState('');
   const scanQtyInputRef = useRef<HTMLInputElement | null>(null);
 
   // 手动填写物料入库弹窗状态
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualTab, setManualTab] = useState<'new' | 'existing'>('new');
   const [manualForm, setManualForm] = useState<ManualPartForm>(() => emptyPartForm(0));
+  const [lcscFetchingManual, setLcscFetchingManual] = useState(false);
+  const [lcscStatusManual, setLcscStatusManual] = useState('');
   const [manualSubmitting, setManualSubmitting] = useState(false);
   const [searchKeyword, setSearchKeyword] = useState('');
   const [searchResults, setSearchResults] = useState<Array<Record<string, unknown>>>([]);
   const [searchingParts, setSearchingParts] = useState(false);
   const [pickedExisting, setPickedExisting] = useState<Record<string, unknown> | null>(null);
   const [existingQty, setExistingQty] = useState('1');
-  const [existingUnitCost, setExistingUnitCost] = useState('');
-  const [existingSample, setExistingSample] = useState(false);
   const [existingRemark, setExistingRemark] = useState('');
 
-  const [cameraOn, setCameraOn] = useState(false);
-  const scannerRef = useRef<Html5Qrcode | null>(null);
   const rawInputRef = useRef<HTMLInputElement | null>(null);
 
   const defaultPlatId = useMemo(() => {
@@ -192,14 +198,6 @@ export const ScanPage: React.FC = () => {
   }, [loadOverview]);
 
   useEffect(() => {
-    return () => {
-      if (scannerRef.current) {
-        scannerRef.current.stop().catch(() => {});
-      }
-    };
-  }, []);
-
-  useEffect(() => {
     if (scanModalOpen) {
       const timer = setTimeout(() => {
         scanQtyInputRef.current?.focus();
@@ -214,116 +212,149 @@ export const ScanPage: React.FC = () => {
     return plat?.platform_type === 'loose' ? 'loose' : 'standard';
   };
 
-  const resolveCode = async (text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      toast('请先扫描或输入条码 / 料号', 'warning');
-      return;
-    }
-
-    const dec = decodeScanText(trimmed, overview?.qr_aliases || []);
-    if (dec.type === 'empty') {
-      toast('未识别到有效条码内容', 'warning');
-      return;
-    }
-
-    const nextMode = dec.scanType ?? mode;
-    const defaultQty = dec.qty > 0 ? String(dec.qty) : '1';
-    setScanDecoded(dec);
-    setScanMode(nextMode);
-    setScanQty(defaultQty);
-    setScanUnitCost('');
-    setScanIsSample(false);
-    setScanRemark('');
-    setSelectedPart(null);
-    setCreateNewOnScan(false);
-    setScanResolved(null);
-    setScanResolving(true);
-    setScanModalOpen(true);
-
-    const matchedPlatform = dec.platformCode
-      ? overview?.platforms.find((p) => p.code.toLowerCase() === dec.platformCode.toLowerCase())?.id
-      : undefined;
-    const initPlatId = matchedPlatform || platformId || defaultPlatId;
-
-    setScanNewForm({
-      ...emptyPartForm(initPlatId),
-      platform_part_no: dec.partNo || '',
-      model: dec.model || pickField(dec.fields, ['pm', 'model', 'mpn']) || dec.partNo || '',
-      product_name: pickField(dec.fields, ['name', 'product_name', 'pn_name', 'desc']),
-      package: pickField(dec.fields, ['package', 'encap', 'footprint']),
-      brand: pickField(dec.fields, ['brand', 'mfr', 'manufacturer']),
-      product_type: pickField(dec.fields, ['category', 'type', 'product_type']),
-      location: pickField(dec.fields, ['loc', 'location']),
-      qty: defaultQty,
-    });
-
-    try {
-      const res = await apiPost<ScanResolveResponse>('stock.scan_resolve', {
-        raw: trimmed,
-        barcode: dec.partNo || '',
-        part_no: dec.partNo,
-        model: dec.model,
-        internal_id: dec.internalId,
-        platform_code: dec.platformCode,
-        platform_id: initPlatId,
-        fields: dec.fields ? JSON.stringify(dec.fields) : '',
-      });
-      setScanResolved(res);
-      if (res.found && res.part_id) {
-        setSelectedPart(res as ResolvedPartSummary);
-        if (nextMode === 'in' && res.last_purchase_price && res.last_purchase_price > 0) {
-          setScanUnitCost(String(res.last_purchase_price));
-        }
-      } else if (!res.ambiguous) {
-        setCreateNewOnScan(true);
-        const kw = String(res.keyword || '').trim();
-        setScanNewForm((prev) => ({
-          ...prev,
-          platform_part_no: prev.platform_part_no || (dec.internalId > 0 ? '' : kw),
-          model: prev.model || kw,
-        }));
+  const fetchLcscDetails = useCallback(
+    async (
+      query: string,
+      setForm: React.Dispatch<React.SetStateAction<ManualPartForm>>,
+      setFetching: React.Dispatch<React.SetStateAction<boolean>>,
+      setStatus: React.Dispatch<React.SetStateAction<string>>,
+      silentIfNotFound = false,
+    ) => {
+      const q = query.trim();
+      if (!q) {
+        if (!silentIfNotFound) toast('请先输入立创 C 编号（如 C2927280）或型号', 'warning');
+        return;
       }
-    } catch (e) {
-      toast((e as Error).message, 'warning');
-      setCreateNewOnScan(true);
-    } finally {
-      setScanResolving(false);
-    }
-  };
+      setFetching(true);
+      setStatus(`正在查询立创商城公开参数 (${q})...`);
+      try {
+        const info = await apiGet<LcscLookupResult>('parts.lcsc_lookup', { code: q });
+        if (!info.found) {
+          setStatus(info.reason || '未在立创商城查询到公开参数');
+          if (!silentIfNotFound) {
+            toast(info.reason || '未查询到该物料参数，请手动填写', 'warning');
+          }
+          return;
+        }
+        setForm((prev) => ({
+          ...prev,
+          platform_part_no: info.platform_part_no || prev.platform_part_no,
+          model: info.model || prev.model,
+          product_name: info.product_name || prev.product_name,
+          package: info.package || prev.package,
+          brand: info.brand || prev.brand,
+          product_type: info.product_type || prev.product_type,
+          datasheet: info.datasheet || prev.datasheet,
+          parameters: info.parameters || prev.parameters,
+        }));
+        setStatus(`已自动填充立创参数（${info.platform_part_no || q}${info.cached ? ' · 本地缓存' : ''}）`);
+        toast(`已自动获取立创物料参数：${info.model || info.platform_part_no}`, 'success');
+      } catch (err) {
+        setStatus('获取立创参数失败，请手动补充');
+        if (!silentIfNotFound) toast((err as Error).message, 'warning');
+      } finally {
+        setFetching(false);
+      }
+    },
+    [toast],
+  );
 
-  const toggleCamera = async () => {
-    if (cameraOn) {
-      await scannerRef.current?.stop().catch(() => {});
-      scannerRef.current = null;
-      setCameraOn(false);
-      return;
-    }
-    try {
-      const qr = new Html5Qrcode('lcsc-qr-reader');
-      scannerRef.current = qr;
-      setCameraOn(true);
-      await qr.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 240, height: 240 } },
-        (decodedText) => {
-          setRawCode(decodedText);
-          resolveCode(decodedText);
-          qr.stop().then(() => setCameraOn(false)).catch(() => {});
-        },
-        () => {},
-      );
-    } catch (e) {
-      setCameraOn(false);
-      toast('无法启动摄像头：' + (e as Error).message, 'error');
-    }
-  };
+  const resolveCode = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        toast('请先扫描或输入条码 / 料号', 'warning');
+        return;
+      }
+
+      const dec = decodeScanText(trimmed, overview?.qr_aliases || []);
+      if (dec.type === 'empty') {
+        toast('未识别到有效条码内容', 'warning');
+        return;
+      }
+
+      const nextMode = dec.scanType ?? mode;
+      const defaultQty = dec.qty > 0 ? String(dec.qty) : '1';
+      setScanDecoded(dec);
+      setScanMode(nextMode);
+      setScanQty(defaultQty);
+      setScanRemark('');
+      setSelectedPart(null);
+      setCreateNewOnScan(false);
+      setScanResolved(null);
+      setLcscStatusScan('');
+      setScanResolving(true);
+      setScanModalOpen(true);
+
+      const matchedPlatform = dec.platformCode
+        ? overview?.platforms.find((p) => p.code.toLowerCase() === dec.platformCode.toLowerCase())?.id
+        : undefined;
+      const initPlatId = matchedPlatform || platformId || defaultPlatId;
+
+      setScanNewForm({
+        ...emptyPartForm(initPlatId),
+        platform_part_no: dec.partNo || '',
+        model: dec.model || pickField(dec.fields, ['pm', 'model', 'mpn']) || dec.partNo || '',
+        product_name: pickField(dec.fields, ['name', 'product_name', 'pn_name', 'desc']),
+        package: pickField(dec.fields, ['package', 'encap', 'footprint']),
+        brand: pickField(dec.fields, ['brand', 'mfr', 'manufacturer']),
+        product_type: pickField(dec.fields, ['category', 'type', 'product_type']),
+        location: pickField(dec.fields, ['loc', 'location']),
+        qty: defaultQty,
+      });
+
+      try {
+        const res = await apiPost<ScanResolveResponse>('stock.scan_resolve', {
+          raw: trimmed,
+          barcode: dec.partNo || '',
+          part_no: dec.partNo,
+          model: dec.model,
+          internal_id: dec.internalId,
+          platform_code: dec.platformCode,
+          platform_id: initPlatId,
+          fields: dec.fields ? JSON.stringify(dec.fields) : '',
+        });
+        setScanResolved(res);
+        if (res.found && res.part_id) {
+          setSelectedPart(res as ResolvedPartSummary);
+        } else if (!res.ambiguous) {
+          setCreateNewOnScan(true);
+          const kw = String(res.keyword || '').trim();
+          const candidateCode = dec.partNo || (dec.internalId > 0 ? '' : kw);
+          setScanNewForm((prev) => ({
+            ...prev,
+            platform_part_no: prev.platform_part_no || candidateCode,
+            model: prev.model || kw,
+          }));
+          // 未建档且包含立创 C 编号时，自动抓取立创商城参数并填充
+          if (/^C\d{4,}$/i.test(candidateCode)) {
+            void fetchLcscDetails(candidateCode, setScanNewForm, setLcscFetchingScan, setLcscStatusScan, true);
+          }
+        }
+      } catch (e) {
+        toast((e as Error).message, 'warning');
+        setCreateNewOnScan(true);
+      } finally {
+        setScanResolving(false);
+      }
+    },
+    [defaultPlatId, fetchLcscDetails, mode, overview?.platforms, overview?.qr_aliases, platformId, toast],
+  );
+
+  const handleCameraDetected = useCallback(
+    (decodedText: string) => {
+      setRawCode(decodedText);
+      void resolveCode(decodedText);
+    },
+    [resolveCode],
+  );
 
   const closeScanModal = () => {
     setScanModalOpen(false);
     setScanResolved(null);
     setSelectedPart(null);
     setCreateNewOnScan(false);
+    setLcscStatusScan('');
     setTimeout(() => rawInputRef.current?.focus(), 60);
   };
 
@@ -339,7 +370,6 @@ export const ScanPage: React.FC = () => {
     setScanSubmitting(true);
     try {
       if (selectedPart) {
-        // 已存在物料 -> 直接扫码入库或出库
         const action = scanMode === 'in' ? 'stock.scan_in' : 'stock.scan_out';
         await apiPost(action, {
           ajax: '1',
@@ -351,8 +381,6 @@ export const ScanPage: React.FC = () => {
           platform_code: scanDecoded.platformCode,
           platform_id: selectedPart.platform_id || platformId,
           qty: qtyNum,
-          unit_cost: scanUnitCost || '0',
-          is_sample: scanIsSample ? '1' : '0',
           order_no: scanDecoded.orderNo,
           remark: scanRemark.trim(),
           fields: scanDecoded.fields ? JSON.stringify(scanDecoded.fields) : '',
@@ -364,7 +392,6 @@ export const ScanPage: React.FC = () => {
           'success',
         );
       } else {
-        // 库内暂无该物料 -> 按用户确认的物料参数建档并用扫码数量入库
         if (!scanNewForm.model.trim() && !scanNewForm.platform_part_no.trim()) {
           toast('请至少填写物料型号或平台料号', 'warning');
           setScanSubmitting(false);
@@ -384,6 +411,7 @@ export const ScanPage: React.FC = () => {
             location: scanNewForm.location.trim(),
             purchase_url: scanNewForm.purchase_url.trim(),
             low_stock_threshold: scanNewForm.low_stock_threshold.trim(),
+            datasheet: scanNewForm.datasheet.trim(),
             parameters: scanNewForm.parameters.trim(),
             stock: 0,
             remark: scanRemark.trim() || scanNewForm.remark.trim(),
@@ -397,8 +425,6 @@ export const ScanPage: React.FC = () => {
           part_no: created.platform_part_no || scanNewForm.platform_part_no.trim(),
           platform_id: scanNewForm.platform_id || defaultPlatId,
           qty: qtyNum,
-          unit_cost: scanUnitCost || '0',
-          is_sample: scanIsSample ? '1' : '0',
           order_no: scanDecoded.orderNo,
         });
 
@@ -418,12 +444,11 @@ export const ScanPage: React.FC = () => {
   const openManualModal = (tab: 'new' | 'existing' = 'new') => {
     setManualTab(tab);
     setManualForm(emptyPartForm(platformId || defaultPlatId));
+    setLcscStatusManual('');
     setSearchKeyword('');
     setSearchResults([]);
     setPickedExisting(null);
     setExistingQty('1');
-    setExistingUnitCost('');
-    setExistingSample(false);
     setExistingRemark('');
     setManualModalOpen(true);
   };
@@ -472,10 +497,9 @@ export const ScanPage: React.FC = () => {
           location: manualForm.location.trim(),
           purchase_url: manualForm.purchase_url.trim(),
           low_stock_threshold: manualForm.low_stock_threshold.trim(),
+          datasheet: manualForm.datasheet.trim(),
           parameters: manualForm.parameters.trim(),
           stock: qtyNum,
-          unit_cost: manualForm.unit_cost || '0',
-          is_sample: manualForm.is_sample ? '1' : '0',
           remark: manualForm.remark.trim(),
         });
         toast(`手动录入并入库成功：${manualForm.model.trim() || manualForm.platform_part_no.trim()} (+${qtyNum})`, 'success');
@@ -491,8 +515,6 @@ export const ScanPage: React.FC = () => {
           part_id: Number(pickedExisting.id),
           change_type: 'manual_in',
           qty: qtyNum,
-          unit_cost: existingUnitCost || '0',
-          is_sample: existingSample ? '1' : '0',
           remark: existingRemark.trim() || '手动入库',
         });
         toast(`手动补货入库成功：${String(pickedExisting.model || pickedExisting.platform_part_no || '')} (+${qtyNum})`, 'success');
@@ -520,7 +542,11 @@ export const ScanPage: React.FC = () => {
   const renderNewPartFields = (
     form: ManualPartForm,
     setForm: React.Dispatch<React.SetStateAction<ManualPartForm>>,
-    includeQtyCost: boolean,
+    includeQty: boolean,
+    lcscFetching: boolean,
+    setLcscFetching: React.Dispatch<React.SetStateAction<boolean>>,
+    lcscStatus: string,
+    setLcscStatus: React.Dispatch<React.SetStateAction<string>>,
   ) => {
     const platType = getPlatformType(form.platform_id || defaultPlatId);
     return (
@@ -541,13 +567,41 @@ export const ScanPage: React.FC = () => {
         </div>
 
         <div className="form-field">
-          <label className="form-label">平台料号（可选）</label>
-          <input
-            className="input mono"
-            value={form.platform_part_no}
-            onChange={(e) => setForm((f) => ({ ...f, platform_part_no: e.target.value }))}
-            placeholder="如 C14663；留空将自动生成内部编号"
-          />
+          <label className="form-label">立创 C 编号 / 平台料号（输入 C 编号可自动填充参数）</label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              className="input mono"
+              value={form.platform_part_no}
+              onChange={(e) => setForm((f) => ({ ...f, platform_part_no: e.target.value }))}
+              onBlur={() => {
+                if (/^C\d{4,}$/i.test(form.platform_part_no.trim()) && !form.model.trim()) {
+                  void fetchLcscDetails(form.platform_part_no, setForm, setLcscFetching, setLcscStatus, true);
+                }
+              }}
+              placeholder="如 C2927280；留空自动生成内部编号"
+            />
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ whiteSpace: 'nowrap' }}
+              disabled={lcscFetching}
+              onClick={() =>
+                void fetchLcscDetails(
+                  form.platform_part_no || form.model,
+                  setForm,
+                  setLcscFetching,
+                  setLcscStatus,
+                  false,
+                )
+              }
+              title="根据 C 编号或型号自动抓取立创商城参数"
+            >
+              <CloudDownload size={14} /> {lcscFetching ? '获取中...' : '获取立创参数'}
+            </button>
+          </div>
+          {lcscStatus && (
+            <span style={{ fontSize: 11, color: 'var(--accent)', marginTop: 2 }}>{lcscStatus}</span>
+          )}
         </div>
 
         {platType === 'loose' && (
@@ -568,18 +622,18 @@ export const ScanPage: React.FC = () => {
             className="input"
             value={form.model}
             onChange={(e) => setForm((f) => ({ ...f, model: e.target.value }))}
-            placeholder="如 STM32F103C8T6 / 10kΩ 0603"
+            placeholder="如 1N5819WS S4 / STM32F103C8T6"
             required
           />
         </div>
 
         <div className="form-field">
-          <label className="form-label">物料名称</label>
+          <label className="form-label">物料名称 / 描述</label>
           <input
             className="input"
             value={form.product_name}
             onChange={(e) => setForm((f) => ({ ...f, product_name: e.target.value }))}
-            placeholder="如 贴片电阻 / LDO稳压器"
+            placeholder="如 DIODE SCHOTTKY 40V SOD-323"
           />
         </div>
 
@@ -589,7 +643,7 @@ export const ScanPage: React.FC = () => {
             className="input"
             value={form.package}
             onChange={(e) => setForm((f) => ({ ...f, package: e.target.value }))}
-            placeholder="如 0603 / LQFP-48 / SOT-23"
+            placeholder="如 0603 / SOD-323 / LQFP-48"
           />
         </div>
 
@@ -599,7 +653,7 @@ export const ScanPage: React.FC = () => {
             className="input"
             value={form.brand}
             onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}
-            placeholder="如 ST / 国巨 / TI"
+            placeholder="如 JSMSEMI / ST / 国巨"
           />
         </div>
 
@@ -609,7 +663,7 @@ export const ScanPage: React.FC = () => {
             className="input"
             value={form.product_type}
             onChange={(e) => setForm((f) => ({ ...f, product_type: e.target.value }))}
-            placeholder="如 电阻 / MCU / 电容"
+            placeholder="如 二极管 / 电阻 / MCU"
           />
         </div>
 
@@ -645,7 +699,7 @@ export const ScanPage: React.FC = () => {
           />
         </div>
 
-        {includeQtyCost && (
+        {includeQty && (
           <>
             <div className="form-field">
               <label className="form-label">入库数量 *</label>
@@ -659,61 +713,35 @@ export const ScanPage: React.FC = () => {
               />
             </div>
 
-            {overview?.can_view_cost ? (
-              <div className="form-field">
-                <label className="form-label">单价{overview.enforce_unit_price ? ' *' : ''}</label>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <input
-                    className="input"
-                    type="number"
-                    step="0.0001"
-                    min="0"
-                    value={form.unit_cost}
-                    onChange={(e) => setForm((f) => ({ ...f, unit_cost: e.target.value }))}
-                  />
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
-                    <input
-                      type="checkbox"
-                      checked={form.is_sample}
-                      onChange={(e) => setForm((f) => ({ ...f, is_sample: e.target.checked }))}
-                    />
-                    样品
-                  </label>
-                </div>
-              </div>
-            ) : (
-              <div className="form-field">
-                <label className="form-label">备注</label>
-                <input
-                  className="input"
-                  value={form.remark}
-                  onChange={(e) => setForm((f) => ({ ...f, remark: e.target.value }))}
-                  placeholder="如 半盘余料 / 项目拆袋"
-                />
-              </div>
-            )}
-
-            {overview?.can_view_cost && (
-              <div className="form-field full">
-                <label className="form-label">备注</label>
-                <input
-                  className="input"
-                  value={form.remark}
-                  onChange={(e) => setForm((f) => ({ ...f, remark: e.target.value }))}
-                  placeholder="可选备注"
-                />
-              </div>
-            )}
+            <div className="form-field">
+              <label className="form-label">备注</label>
+              <input
+                className="input"
+                value={form.remark}
+                onChange={(e) => setForm((f) => ({ ...f, remark: e.target.value }))}
+                placeholder="如 半盘余料 / 项目拆袋"
+              />
+            </div>
           </>
         )}
 
         <div className="form-field full">
-          <label className="form-label">关键参数（选填）</label>
+          <label className="form-label">关键参数（自动抓取或选填）</label>
           <input
             className="input"
             value={form.parameters}
             onChange={(e) => setForm((f) => ({ ...f, parameters: e.target.value }))}
-            placeholder="如 10uF 25V X5R ±10%"
+            placeholder="如 直流反向耐压（Vr）: 40V; 整流电流: 350mA"
+          />
+        </div>
+
+        <div className="form-field full">
+          <label className="form-label">数据手册 PDF 链接（选填）</label>
+          <input
+            className="input"
+            value={form.datasheet}
+            onChange={(e) => setForm((f) => ({ ...f, datasheet: e.target.value }))}
+            placeholder="https://datasheet.lcsc.com/..."
           />
         </div>
       </div>
@@ -724,8 +752,8 @@ export const ScanPage: React.FC = () => {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="page-head">
         <div>
-          <div className="page-title">扫码 &amp; 手动入库</div>
-          <div className="page-sub">扫码识别后弹窗确认或修改实际数量（支持半盘/拆袋物料），也可直接手动填写物料参数入库</div>
+          <div className="page-title">扫码 &amp; 手动出入库</div>
+          <div className="page-sub">支持指定镜头防止命中长焦、扫码后自动识别并拉取立创 C 编号参数与可改数量弹窗，以及手动填写入库</div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" className="btn btn-primary" onClick={() => openManualModal('new')}>
@@ -754,14 +782,15 @@ export const ScanPage: React.FC = () => {
         <div className="card card-pad">
           <div className="page-head" style={{ marginBottom: 12 }}>
             <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <ScanLine size={16} /> 扫码识别
+              <ScanLine size={16} /> 摄像头 / 扫码枪识别
             </div>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={toggleCamera}>
-              {cameraOn ? <><CameraOff size={14} /> 关闭摄像头</> : <><Camera size={14} /> 摄像头扫码</>}
-            </button>
           </div>
 
-          <div id="lcsc-qr-reader" style={{ width: '100%', marginBottom: cameraOn ? 12 : 0 }} />
+          <QrCameraScanner
+            onDetected={handleCameraDetected}
+            onError={(msg) => toast(msg, 'error')}
+            pauseWhenModalOpen={scanModalOpen}
+          />
 
           <div className="tabs" style={{ marginBottom: 12 }}>
             <button type="button" className={`tab-btn ${mode === 'in' ? 'active' : ''}`} onClick={() => setMode('in')}>
@@ -775,7 +804,7 @@ export const ScanPage: React.FC = () => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              resolveCode(rawCode);
+              void resolveCode(rawCode);
             }}
             style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           >
@@ -795,7 +824,7 @@ export const ScanPage: React.FC = () => {
                 </button>
               </div>
               <span style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                识别成功后会自动弹窗展示默认扫码数量，您可按实际剩余数量（如用到一半的物料）修改后再入库。
+                未建档的立创 C 编号物料会自动查询并填充型号、封装、品牌、分类、参数与数据手册。
               </span>
             </div>
 
@@ -861,7 +890,7 @@ export const ScanPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 扫码后网页内弹窗：输入/修改物料个数（或建档入库） */}
+      {/* 扫码后网页内弹窗：输入/修改物料个数（或自动拉取立创参数并建档入库） */}
       {scanModalOpen && (
         <div className="modal-backdrop" onClick={closeScanModal}>
           <div className={`modal-box ${createNewOnScan && !selectedPart ? 'lg' : ''}`} onClick={(e) => e.stopPropagation()}>
@@ -889,7 +918,6 @@ export const ScanPage: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={handleScanModalSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {/* 扫码解码结果摘要 */}
                 {scanDecoded && (
                   <div
                     style={{
@@ -924,7 +952,6 @@ export const ScanPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* 情况 1：多候选选择 */}
                 {!selectedPart && !createNewOnScan && scanResolved?.ambiguous && scanResolved.candidates?.length ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ fontSize: 13, color: 'var(--text-2)' }}>
@@ -937,12 +964,7 @@ export const ScanPage: React.FC = () => {
                           type="button"
                           className="btn btn-ghost"
                           style={{ justifyContent: 'space-between', textAlign: 'left', padding: '10px 12px', height: 'auto' }}
-                          onClick={() => {
-                            setSelectedPart(cand);
-                            if (scanMode === 'in' && cand.last_purchase_price > 0) {
-                              setScanUnitCost(String(cand.last_purchase_price));
-                            }
-                          }}
+                          onClick={() => setSelectedPart(cand)}
                         >
                           <div>
                             <div style={{ fontWeight: 700 }}>{cand.model || cand.part_no}</div>
@@ -962,7 +984,6 @@ export const ScanPage: React.FC = () => {
                   </div>
                 ) : null}
 
-                {/* 情况 2：已匹配到库内物料 */}
                 {selectedPart && (
                   <>
                     <div
@@ -1021,32 +1042,6 @@ export const ScanPage: React.FC = () => {
                         </span>
                       </div>
 
-                      {scanMode === 'in' && overview?.can_view_cost && (
-                        <>
-                          <div className="form-field">
-                            <label className="form-label">单价{overview.enforce_unit_price ? ' *' : ''}</label>
-                            <input
-                              className="input"
-                              type="number"
-                              step="0.0001"
-                              min="0"
-                              value={scanUnitCost}
-                              onChange={(e) => setScanUnitCost(e.target.value)}
-                            />
-                          </div>
-                          <div className="form-field" style={{ justifyContent: 'flex-end' }}>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                              <input
-                                type="checkbox"
-                                checked={scanIsSample}
-                                onChange={(e) => setScanIsSample(e.target.checked)}
-                              />
-                              样品免单价
-                            </label>
-                          </div>
-                        </>
-                      )}
-
                       <div className="form-field full">
                         <label className="form-label">备注</label>
                         <input
@@ -1060,7 +1055,6 @@ export const ScanPage: React.FC = () => {
                   </>
                 )}
 
-                {/* 情况 3：库内暂无该物料 -> 补充参数 + 输入个数建档入库 */}
                 {!selectedPart && createNewOnScan && (
                   <>
                     <div
@@ -1072,7 +1066,7 @@ export const ScanPage: React.FC = () => {
                         fontSize: 12,
                       }}
                     >
-                      库内暂未匹配到该物料，请确认/修改实际入库个数（默认来自扫码数量）并补全物料参数后完成建档入库。
+                      库内暂未收录该物料，请确认/修改实际入库个数（默认来自扫码数量）并核对自动填充的立创物料参数后导入。
                     </div>
 
                     <div className="form-field">
@@ -1092,33 +1086,15 @@ export const ScanPage: React.FC = () => {
                       </span>
                     </div>
 
-                    {overview?.can_view_cost && (
-                      <div className="form-grid">
-                        <div className="form-field">
-                          <label className="form-label">单价{overview.enforce_unit_price ? ' *' : ''}</label>
-                          <input
-                            className="input"
-                            type="number"
-                            step="0.0001"
-                            min="0"
-                            value={scanUnitCost}
-                            onChange={(e) => setScanUnitCost(e.target.value)}
-                          />
-                        </div>
-                        <div className="form-field" style={{ justifyContent: 'flex-end' }}>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                            <input
-                              type="checkbox"
-                              checked={scanIsSample}
-                              onChange={(e) => setScanIsSample(e.target.checked)}
-                            />
-                            样品免单价
-                          </label>
-                        </div>
-                      </div>
+                    {renderNewPartFields(
+                      scanNewForm,
+                      setScanNewForm,
+                      false,
+                      lcscFetchingScan,
+                      setLcscFetchingScan,
+                      lcscStatusScan,
+                      setLcscStatusScan,
                     )}
-
-                    {renderNewPartFields(scanNewForm, setScanNewForm, false)}
                   </>
                 )}
 
@@ -1138,7 +1114,7 @@ export const ScanPage: React.FC = () => {
                           ? scanMode === 'in'
                             ? `确认入库 (+${Math.max(1, parseInt(scanQty, 10) || 1)})`
                             : `确认出库 (-${Math.max(1, parseInt(scanQty, 10) || 1)})`
-                          : `新建物料并入库 (+${Math.max(1, parseInt(scanQty, 10) || 1)})`}
+                          : `确认导入并入库 (+${Math.max(1, parseInt(scanQty, 10) || 1)})`}
                     </button>
                   )}
                 </div>
@@ -1181,7 +1157,15 @@ export const ScanPage: React.FC = () => {
 
             <form onSubmit={handleManualSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {manualTab === 'new' ? (
-                renderNewPartFields(manualForm, setManualForm, true)
+                renderNewPartFields(
+                  manualForm,
+                  setManualForm,
+                  true,
+                  lcscFetchingManual,
+                  setLcscFetchingManual,
+                  lcscStatusManual,
+                  setLcscStatusManual,
+                )
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div className="form-field">
@@ -1194,12 +1178,12 @@ export const ScanPage: React.FC = () => {
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            searchExistingParts();
+                            void searchExistingParts();
                           }
                         }}
                         placeholder="输入型号或料号后搜索..."
                       />
-                      <button type="button" className="btn btn-ghost" onClick={searchExistingParts} disabled={searchingParts}>
+                      <button type="button" className="btn btn-ghost" onClick={() => void searchExistingParts()} disabled={searchingParts}>
                         <Search size={14} /> {searchingParts ? '搜索中...' : '搜索'}
                       </button>
                     </div>
@@ -1222,11 +1206,7 @@ export const ScanPage: React.FC = () => {
                               borderColor: isSel ? 'var(--accent)' : undefined,
                               background: isSel ? 'var(--accent-dim)' : undefined,
                             }}
-                            onClick={() => {
-                              setPickedExisting(row);
-                              const lp = Number(row.last_purchase_price || 0);
-                              if (lp > 0) setExistingUnitCost(String(lp));
-                            }}
+                            onClick={() => setPickedExisting(row)}
                           >
                             <div>
                               <div style={{ fontWeight: 700 }}>{String(row.model || row.platform_part_no || '-')}</div>
@@ -1257,31 +1237,7 @@ export const ScanPage: React.FC = () => {
                         />
                       </div>
 
-                      {overview?.can_view_cost && (
-                        <div className="form-field">
-                          <label className="form-label">单价{overview.enforce_unit_price ? ' *' : ''}</label>
-                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                            <input
-                              className="input"
-                              type="number"
-                              step="0.0001"
-                              min="0"
-                              value={existingUnitCost}
-                              onChange={(e) => setExistingUnitCost(e.target.value)}
-                            />
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
-                              <input
-                                type="checkbox"
-                                checked={existingSample}
-                                onChange={(e) => setExistingSample(e.target.checked)}
-                              />
-                              样品
-                            </label>
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="form-field full">
+                      <div className="form-field">
                         <label className="form-label">备注</label>
                         <input
                           className="input"

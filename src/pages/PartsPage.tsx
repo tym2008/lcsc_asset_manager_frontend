@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowDownLeft, ArrowUpRight, Copy, Download, Edit2, Eye, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CloudDownload, Copy, Download, Edit2, Eye, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { apiDownload, apiGet, apiPost, apiThumbUrl } from '../api/client';
 import { PartDetailDrawer } from '../components/PartDetailDrawer';
 import { useAuth } from '../context/AuthContext';
@@ -67,6 +67,7 @@ export const PartsPage: React.FC = () => {
     open: false,
     data: {},
   });
+  const [lcscLooking, setLcscLooking] = useState(false);
 
   // Stock Change Modal
   const [stockModal, setStockModal] = useState<{
@@ -196,6 +197,52 @@ export const PartsPage: React.FC = () => {
       });
     } catch (e) {
       toast((e as Error).message, 'error');
+    }
+  };
+
+  const handleLookupLcsc = async (rawCode?: string) => {
+    const query = (rawCode ?? String(editModal.data.platform_part_no || editModal.data.model || '')).trim();
+    if (!query) {
+      toast('请先输入立创 C 编号（如 C2927280）或型号', 'warning');
+      return;
+    }
+    setLcscLooking(true);
+    try {
+      const info = await apiGet<{
+        found: boolean;
+        platform_part_no?: string;
+        model?: string;
+        product_name?: string;
+        package?: string;
+        brand?: string;
+        product_type?: string;
+        datasheet?: string;
+        parameters?: string;
+        reason?: string;
+      }>('parts.lcsc_lookup', { code: query });
+      if (!info.found) {
+        toast(info.reason || '未查询到该立创物料参数', 'warning');
+        return;
+      }
+      setEditModal((prev) => ({
+        ...prev,
+        data: {
+          ...prev.data,
+          platform_part_no: info.platform_part_no || prev.data.platform_part_no || '',
+          model: info.model || prev.data.model || '',
+          product_name: info.product_name || prev.data.product_name || '',
+          package: info.package || prev.data.package || '',
+          brand: info.brand || prev.data.brand || '',
+          product_type: info.product_type || prev.data.product_type || '',
+          datasheet: info.datasheet || prev.data.datasheet || '',
+          parameters: info.parameters || prev.data.parameters || '',
+        },
+      }));
+      toast(`已自动填充立创参数：${info.model || info.platform_part_no}`, 'success');
+    } catch (e) {
+      toast((e as Error).message, 'warning');
+    } finally {
+      setLcscLooking(false);
     }
   };
 
@@ -521,8 +568,30 @@ export const PartsPage: React.FC = () => {
                 <input className="input" required value={String(editModal.data.model || '')} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, model: e.target.value } })} />
               </div>
               <div className="form-field">
-                <label className="form-label">商品编号</label>
-                <input className="input" value={String(editModal.data.platform_part_no || '')} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, platform_part_no: e.target.value } })} />
+                <label className="form-label">商品编号（立创 C 编号可自动抓取）</label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    className="input mono"
+                    value={String(editModal.data.platform_part_no || '')}
+                    onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, platform_part_no: e.target.value } })}
+                    onBlur={(e) => {
+                      const val = e.target.value.trim();
+                      if (/^C\d{4,}$/i.test(val) && !String(editModal.data.model || '').trim()) {
+                        void handleLookupLcsc(val);
+                      }
+                    }}
+                    placeholder="如 C2927280"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ whiteSpace: 'nowrap' }}
+                    disabled={lcscLooking}
+                    onClick={() => void handleLookupLcsc()}
+                  >
+                    <CloudDownload size={14} /> {lcscLooking ? '获取中...' : '获取立创参数'}
+                  </button>
+                </div>
               </div>
               <div className="form-field">
                 <label className="form-label">客户料号</label>
@@ -558,6 +627,14 @@ export const PartsPage: React.FC = () => {
                   <input className="input" type="number" value={String(editModal.data.stock ?? 0)} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, stock: Number(e.target.value) } })} />
                 </div>
               )}
+              <div className="form-field full">
+                <label className="form-label">关键参数</label>
+                <input className="input" value={String(editModal.data.parameters || '')} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, parameters: e.target.value } })} placeholder="自动抓取或手填关键参数" />
+              </div>
+              <div className="form-field full">
+                <label className="form-label">数据手册 PDF 链接</label>
+                <input className="input" value={String(editModal.data.datasheet || '')} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, datasheet: e.target.value } })} placeholder="https://..." />
+              </div>
               <div className="form-field full">
                 <label className="form-label">备注</label>
                 <input className="input" value={String(editModal.data.remark || '')} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, remark: e.target.value } })} />
