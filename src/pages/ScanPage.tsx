@@ -484,6 +484,7 @@ export const ScanPage: React.FC = () => {
         }
         const qtyNum = Math.max(1, parseInt(existingQty, 10) || 0);
         await apiPost('stock.change', {
+          id: Number(pickedExisting.id),
           part_id: Number(pickedExisting.id),
           change_type: 'manual_in',
           qty: qtyNum,
@@ -537,27 +538,23 @@ export const ScanPage: React.FC = () => {
         </div>
 
         <div className="form-field">
-          <label className="form-label">
-            平台料号{platType === 'standard' ? ' *' : '（可选）'}
-          </label>
+          <label className="form-label">平台料号（可选）</label>
           <input
             className="input mono"
             value={form.platform_part_no}
             onChange={(e) => setForm((f) => ({ ...f, platform_part_no: e.target.value }))}
-            placeholder={platType === 'standard' ? '如 C14663 / STM32...' : '留空将自动生成内部编号'}
-            required={platType === 'standard'}
+            placeholder="如 C14663；留空将自动生成内部编号"
           />
         </div>
 
         {platType === 'loose' && (
           <div className="form-field full">
-            <label className="form-label">采购链接 *</label>
+            <label className="form-label">采购链接（可选）</label>
             <input
               className="input"
               value={form.purchase_url}
               onChange={(e) => setForm((f) => ({ ...f, purchase_url: e.target.value }))}
               placeholder="https://..."
-              required
             />
           </div>
         )}

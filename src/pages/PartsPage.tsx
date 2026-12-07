@@ -228,6 +228,7 @@ export const PartsPage: React.FC = () => {
     if (!stockModal.part) return;
     try {
       await apiPost('stock.change', {
+        id: stockModal.part.id,
         part_id: stockModal.part.id,
         change_type: stockModal.type,
         qty: stockModal.qty,
@@ -592,18 +593,6 @@ export const PartsPage: React.FC = () => {
                 <label className="form-label">数量（当前良品 {stockModal.part.stock} / 不良 {stockModal.part.damaged}）</label>
                 <input className="input" type="number" min="0" required value={stockModal.qty} onChange={(e) => setStockModal({ ...stockModal, qty: e.target.value })} />
               </div>
-              {stockModal.type === 'manual_in' && canViewCost() && (
-                <>
-                  <div className="form-field">
-                    <label className="form-label">入库单价（团队版强制填写或勾选样品）</label>
-                    <input className="input" type="number" step="0.0001" min="0" value={stockModal.unit_cost} onChange={(e) => setStockModal({ ...stockModal, unit_cost: e.target.value })} />
-                  </div>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                    <input type="checkbox" checked={stockModal.is_sample} onChange={(e) => setStockModal({ ...stockModal, is_sample: e.target.checked })} />
-                    样品（免单价校验）
-                  </label>
-                </>
-              )}
               <div className="form-field">
                 <label className="form-label">备注</label>
                 <input className="input" value={stockModal.remark} onChange={(e) => setStockModal({ ...stockModal, remark: e.target.value })} />
@@ -626,18 +615,10 @@ export const PartsPage: React.FC = () => {
             </div>
             <form onSubmit={handleBatchSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {batchModal.mode === 'in' ? (
-                <>
-                  <div className="form-field">
-                    <label className="form-label">入库数量</label>
-                    <input className="input" type="number" min="1" required value={batchModal.qty} onChange={(e) => setBatchModal({ ...batchModal, qty: e.target.value })} />
-                  </div>
-                  {canViewCost() && (
-                    <div className="form-field">
-                      <label className="form-label">单价</label>
-                      <input className="input" type="number" step="0.0001" min="0" value={batchModal.cost} onChange={(e) => setBatchModal({ ...batchModal, cost: e.target.value })} />
-                    </div>
-                  )}
-                </>
+                <div className="form-field">
+                  <label className="form-label">入库数量</label>
+                  <input className="input" type="number" min="1" required value={batchModal.qty} onChange={(e) => setBatchModal({ ...batchModal, qty: e.target.value })} />
+                </div>
               ) : (
                 <div className="form-field">
                   <label className="form-label">

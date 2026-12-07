@@ -4,7 +4,6 @@ import { StudioLayout } from './components/StudioLayout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { AdminPage } from './pages/AdminPage';
-import { AssetsPage } from './pages/AssetsPage';
 import { BomPage } from './pages/BomPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
@@ -21,8 +20,6 @@ import { PartsPage } from './pages/PartsPage';
 import { PendingPage } from './pages/PendingPage';
 import { PrintPage } from './pages/PrintPage';
 import { ScanPage } from './pages/ScanPage';
-import { StalePage } from './pages/StalePage';
-import { StockFlowPage } from './pages/StockFlowPage';
 
 const AppRoutes: React.FC = () => {
   const { loading, installed, context } = useAuth();
@@ -83,13 +80,10 @@ const AppRoutes: React.FC = () => {
         <Route path="/categories" element={<CategoriesPage />} />
         <Route path="/locations" element={<LocationsPage />} />
         <Route path="/scan" element={<ScanPage />} />
-        <Route path="/stock" element={<StockFlowPage />} />
-        <Route path="/stale" element={<StalePage />} />
         <Route path="/checklist" element={<ChecklistPage />} />
         <Route path="/bom" element={<BomPage />} />
         <Route path="/import" element={<ImportPage />} />
         <Route path="/export" element={<ExportPage />} />
-        <Route path="/assets" element={<AssetsPage />} />
         <Route path="/data-health" element={<DataHealthPage />} />
         <Route path="/pending" element={<PendingPage />} />
         <Route path="/print" element={<PrintPage />} />

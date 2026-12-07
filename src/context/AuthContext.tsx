@@ -241,8 +241,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const canViewCost = useCallback(() => {
-    return Boolean(context?.features?.feature_cost_view);
-  }, [context]);
+    return false;
+  }, []);
 
   return (
     <AuthContext.Provider

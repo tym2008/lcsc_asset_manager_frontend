@@ -1,32 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity,
-  Archive,
   Box,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
   Database,
-  Download,
-  FileSearch,
   Home,
   KeyRound,
   Layers,
-  List,
   LogOut,
-  MapPin,
   Menu,
-  Monitor,
   Moon,
-  PieChart,
   QrCode,
   Settings,
   Sun,
-  Tags,
-  Upload,
-  Users,
   X,
 } from 'lucide-react';
 import { apiAssetUrl } from '../api/client';
@@ -48,7 +36,7 @@ interface OpenTab {
 }
 
 export const StudioLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { context, theme, toggleTheme, logout, hasPerm, hasFeature, canViewCost } = useAuth();
+  const { context, theme, toggleTheme, logout, hasPerm, hasFeature } = useAuth();
   const { toast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
@@ -69,36 +57,11 @@ export const StudioLayout: React.FC<{ children: React.ReactNode }> = ({ children
   const navGroups = useMemo(() => {
     const groups: Array<{ title: string; isToggle?: boolean; items: NavItem[] }> = [
       {
-        title: '物料库',
+        title: '库存与 BOM',
         items: [
-          { key: 'parts', label: '物料列表', path: '/parts', icon: <Box size={16} />, show: hasFeature('parts') },
-          { key: 'categories', label: '分类管理', path: '/categories', icon: <Tags size={16} />, show: hasFeature('categories') },
-          { key: 'locations', label: '库位管理', path: '/locations', icon: <MapPin size={16} />, show: hasFeature('location_manage') },
-        ],
-      },
-      {
-        title: '库存管理',
-        items: [
+          { key: 'parts', label: '当前库存', path: '/parts', icon: <Box size={16} />, show: hasFeature('parts') },
           { key: 'scan', label: '出入库管理', path: '/scan', icon: <QrCode size={16} />, show: hasFeature('scan') && hasPerm('can_scan') },
-          { key: 'stock', label: '流水中心', path: '/stock', icon: <List size={16} />, show: hasFeature('manual_stock') },
-          { key: 'stale', label: '呆滞物料', path: '/stale', icon: <Archive size={16} />, show: hasFeature('warning_low_stock') },
-          { key: 'checklist', label: '库存盘点', path: '/checklist', icon: <ClipboardCheck size={16} />, show: hasFeature('checklist') && hasPerm('can_edit') },
-        ],
-      },
-      {
-        title: '项目 BOM',
-        items: [
-          { key: 'bom', label: 'BOM 项目', path: '/bom', icon: <Layers size={16} />, show: hasFeature('bom_basic') && hasPerm('can_export') },
-        ],
-      },
-      {
-        title: '数据中心',
-        items: [
-          { key: 'import', label: '导入中心', path: '/import', icon: <Upload size={16} />, show: hasFeature('import') && hasPerm('can_import') },
-          { key: 'export', label: '导出中心', path: '/export', icon: <Download size={16} />, show: hasFeature('export_simple') },
-          { key: 'assets', label: '资产总览', path: '/assets', icon: <PieChart size={16} />, show: hasFeature('feature_asset_stats') && canViewCost() },
-          { key: 'data_health', label: '数据质量', path: '/data-health', icon: <Activity size={16} />, show: hasFeature('parts') },
-          { key: 'pending', label: '待处理中心', path: '/pending', icon: <FileSearch size={16} />, show: hasFeature('parts') },
+          { key: 'bom', label: 'BOM 匹配', path: '/bom', icon: <Layers size={16} />, show: hasFeature('bom_basic') },
         ],
       },
     ];
@@ -110,10 +73,7 @@ export const StudioLayout: React.FC<{ children: React.ReactNode }> = ({ children
         items: [
           { key: 'admin-settings', label: '网站设置', path: '/admin?tab=settings', icon: <Settings size={15} />, show: true },
           { key: 'admin-platforms', label: '平台管理', path: '/admin?tab=platforms', icon: <QrCode size={15} />, show: true },
-          { key: 'admin-users', label: '用户管理', path: '/admin?tab=users', icon: <Users size={15} />, show: hasFeature('multi_user') },
-          { key: 'admin-monitor', label: '系统监控', path: '/admin?tab=monitor', icon: <Monitor size={15} />, show: hasFeature('multi_user') },
           { key: 'admin-backup', label: '数据备份', path: '/admin?tab=backup', icon: <Database size={15} />, show: true },
-          { key: 'admin-trace', label: '溯源日志', path: '/admin?tab=trace', icon: <FileSearch size={15} />, show: hasFeature('feature_log_view') },
         ],
       });
     }
@@ -121,7 +81,7 @@ export const StudioLayout: React.FC<{ children: React.ReactNode }> = ({ children
     return groups
       .map((g) => ({ ...g, items: g.items.filter((i) => i.show) }))
       .filter((g) => g.items.length > 0);
-  }, [isPrimary, hasFeature, hasPerm, canViewCost]);
+  }, [isPrimary, hasFeature, hasPerm]);
 
   const allItems = useMemo(() => {
     const flat: NavItem[] = [
@@ -343,11 +303,11 @@ export const StudioLayout: React.FC<{ children: React.ReactNode }> = ({ children
         )}
         <div className={`mobile-nav-item ${location.pathname === '/parts' ? 'active' : ''}`} onClick={() => handleNav('/parts')}>
           <Box size={18} />
-          <span>物料</span>
+          <span>库存</span>
         </div>
-        <div className={`mobile-nav-item ${location.pathname === '/stock' ? 'active' : ''}`} onClick={() => handleNav('/stock')}>
-          <List size={18} />
-          <span>流水</span>
+        <div className={`mobile-nav-item ${location.pathname === '/bom' ? 'active' : ''}`} onClick={() => handleNav('/bom')}>
+          <Layers size={18} />
+          <span>BOM</span>
         </div>
       </nav>
     </div>

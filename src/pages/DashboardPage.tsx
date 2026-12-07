@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, AlertTriangle, ArrowDownLeft, ArrowUpRight, Box, Layers, List, PieChart, Upload } from 'lucide-react';
+import { AlertTriangle, Box, Layers, QrCode } from 'lucide-react';
 import { apiGet } from '../api/client';
 import { ChartCanvas } from '../components/ChartCanvas';
 import { useAuth } from '../context/AuthContext';
@@ -17,24 +17,17 @@ interface DashboardData {
   };
   lowStockCount: number;
   lowStockParts: Array<Record<string, unknown>>;
-  staleTop5: Array<Record<string, unknown>>;
-  staleCount: number;
-  recentLogs: Array<Record<string, unknown>>;
   recentParts: Array<Record<string, unknown>>;
   bomProjects: Array<Record<string, unknown>>;
   week: { in_qty: number; out_qty: number; in_count: number; out_count: number };
   trend: { labels: string[]; in: number[]; out: number[] };
-  catDist: Array<{ name: string; cnt: number; qty: number }>;
-  dqAlerts: Array<{ key: string; label: string; count: number; level: string }>;
   todoCount: number;
-  healthRate: number;
   modules: Array<{ key: string; title: string; desc: string; tone: string; route: string }>;
-  can_view_cost: boolean;
   is_intranet: boolean;
 }
 
 export const DashboardPage: React.FC = () => {
-  const { context, canViewCost } = useAuth();
+  const { context } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -49,12 +42,25 @@ export const DashboardPage: React.FC = () => {
         if (!alive) return;
         setData(res);
         if (!res.is_intranet) {
-          apiGet<{ weather?: { summary?: string }; hitokoto?: { text?: string } }>('external.wb')
+          apiGet<{
+            weather?: { city?: string; text?: string; summary?: unknown };
+            slogan?: string;
+            hitokoto?: { text?: string };
+          }>('external.wb')
             .then((ext) => {
               if (!alive) return;
+              const weatherText = [ext.weather?.city, ext.weather?.text]
+                .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+                .join(' · ');
+              const sloganText =
+                typeof ext.slogan === 'string' && ext.slogan.trim() !== ''
+                  ? ext.slogan
+                  : typeof ext.hitokoto?.text === 'string'
+                    ? ext.hitokoto.text
+                    : undefined;
               setWbExtra({
-                weather: ext.weather?.summary,
-                hitokoto: ext.hitokoto?.text,
+                weather: weatherText || undefined,
+                hitokoto: sloganText,
               });
             })
             .catch(() => {});
@@ -107,11 +113,8 @@ export const DashboardPage: React.FC = () => {
   const moduleIcon = (key: string) => {
     switch (key) {
       case 'parts': return <Box size={18} />;
-      case 'import': return <Upload size={18} />;
+      case 'scan': return <QrCode size={18} />;
       case 'bom': return <Layers size={18} />;
-      case 'stock': return <List size={18} />;
-      case 'data_health': return <Activity size={18} />;
-      case 'assets': return <PieChart size={18} />;
       default: return <Box size={18} />;
     }
   };
@@ -131,13 +134,14 @@ export const DashboardPage: React.FC = () => {
           <div style={{ fontSize: 12, color: 'var(--text2)', display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
             <span>{new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })}</span>
             {data && data.todoCount > 0 && <span style={{ color: 'var(--yellow)', fontWeight: 600 }}>{data.todoCount} 项待处理</span>}
-            {wbExtra.weather && <span>{wbExtra.weather}</span>}
-            {wbExtra.hitokoto && <span>「{wbExtra.hitokoto}」</span>}
+            {typeof wbExtra.weather === 'string' && wbExtra.weather && <span>{wbExtra.weather}</span>}
+            {typeof wbExtra.hitokoto === 'string' && wbExtra.hitokoto && <span>「{wbExtra.hitokoto}」</span>}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn btn-primary" onClick={() => navigate('/scan')}>扫码出入库</button>
-          <button className="btn btn-ghost" onClick={() => navigate('/parts')}>物料列表</button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-primary" onClick={() => navigate('/scan')}>出入库管理</button>
+          <button className="btn btn-ghost" onClick={() => navigate('/parts')}>当前库存</button>
+          <button className="btn btn-ghost" onClick={() => navigate('/bom')}>BOM 匹配</button>
         </div>
       </div>
 
@@ -153,31 +157,11 @@ export const DashboardPage: React.FC = () => {
           <div className="stat-value" style={{ color: 'var(--yellow)' }}>{data?.lowStockCount ?? 0}</div>
           <div style={{ fontSize: 11, color: 'var(--text2)' }}>零库存 {data?.stats.zero_count ?? 0} 种</div>
         </div>
-        <div className="stat-card clickable" onClick={() => navigate('/stock')}>
-          <div className="stat-label">本周出入库</div>
-          <div className="stat-value" style={{ fontSize: 17 }}>
-            <span style={{ color: 'var(--green)' }}>+{data?.week.in_qty ?? 0}</span>
-            {' / '}
-            <span style={{ color: 'var(--red)' }}>-{data?.week.out_qty ?? 0}</span>
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--text2)' }}>
-            入 {data?.week.in_count ?? 0} 笔 · 出 {data?.week.out_count ?? 0} 笔
-          </div>
+        <div className="stat-card clickable" onClick={() => navigate('/bom')}>
+          <div className="stat-label">BOM 项目</div>
+          <div className="stat-value" style={{ color: 'var(--purple)' }}>{data?.bomProjects?.length ?? 0}</div>
+          <div style={{ fontSize: 11, color: 'var(--text2)' }}>点击进入 BOM 库存匹配</div>
         </div>
-        <div className="stat-card clickable" onClick={() => navigate('/data-health')}>
-          <div className="stat-label">库存健康度</div>
-          <div className="stat-value" style={{ color: 'var(--green)' }}>{data?.healthRate ?? 100}%</div>
-          <div style={{ fontSize: 11, color: 'var(--text2)' }}>呆滞 {data?.staleCount ?? 0} 种 · 不良品 {data?.stats.total_damaged ?? 0}</div>
-        </div>
-        {canViewCost() && (
-          <div className="stat-card clickable" onClick={() => navigate('/assets')}>
-            <div className="stat-label">库存总资产</div>
-            <div className="stat-value" style={{ color: 'var(--purple)' }}>
-              ¥{Number(data?.stats.total_value ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text2)' }}>在库种类 {data?.stats.stock_kinds ?? 0}</div>
-          </div>
-        )}
       </div>
 
       {/* Quick Module Shortcuts */}
@@ -247,60 +231,28 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Recent Stock Logs + Category Distribution */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-        <div className="card card-pad">
-          <div className="page-head" style={{ marginBottom: 10 }}>
-            <div style={{ fontWeight: 700, fontSize: 14 }}>最近库存动态</div>
-            <button className="btn btn-ghost btn-sm" onClick={() => navigate('/stock')}>流水中心</button>
-          </div>
-          {!data?.recentLogs?.length ? (
-            <div style={{ color: 'var(--text2)', fontSize: 13 }}>暂无出入库流水</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {data.recentLogs.map((l, idx) => {
-                const chg = Number(l.qty_change || 0);
-                return (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {chg >= 0 ? <ArrowDownLeft size={14} color="var(--green)" /> : <ArrowUpRight size={14} color="var(--red)" />}
-                      <span style={{ fontWeight: 600 }}>{String(l.model || l.platform_part_no || '-')}</span>
-                      <span className="badge badge-gray">{String(l.change_type || '')}</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span className="mono" style={{ color: chg >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                        {chg >= 0 ? `+${chg}` : chg}
-                      </span>
-                      <span style={{ color: 'var(--text3)' }}>{String(l.create_time || '').slice(5, 16)}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+      {/* BOM Projects Preview */}
+      <div className="card card-pad">
+        <div className="page-head" style={{ marginBottom: 10 }}>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>BOM 项目与库存匹配</div>
+          <button className="btn btn-ghost btn-sm" onClick={() => navigate('/bom')}>进入 BOM 匹配</button>
         </div>
-
-        <div className="card card-pad">
-          <div className="page-head" style={{ marginBottom: 10 }}>
-            <div style={{ fontWeight: 700, fontSize: 14 }}>分类库存结构</div>
-            <button className="btn btn-ghost btn-sm" onClick={() => navigate('/categories')}>分类管理</button>
+        {!data?.bomProjects?.length ? (
+          <div style={{ color: 'var(--text2)', fontSize: 13 }}>暂无 BOM 项目，点击右上角进入 BOM 匹配新建或导入清单</div>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {data.bomProjects.map((b, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => navigate('/bom')}
+              >
+                {String(b.name || `BOM #${String(b.id || idx + 1)}`)}
+              </button>
+            ))}
           </div>
-          {!data?.catDist?.length ? (
-            <div style={{ color: 'var(--text2)', fontSize: 13 }}>暂无分类统计</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {data.catDist.map((c, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 }}>
-                  <span>{c.name}</span>
-                  <div style={{ display: 'flex', gap: 12, fontSize: 12 }}>
-                    <span className="badge badge-blue">{c.cnt} 种</span>
-                    <span className="mono" style={{ color: 'var(--text2)' }}>{Number(c.qty).toLocaleString()} 件</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );
