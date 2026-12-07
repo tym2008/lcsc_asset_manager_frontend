@@ -473,9 +473,14 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
         const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
         streamRef.current = stream;
 
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
+        const videoEl = videoRef.current;
+        if (videoEl) {
+          videoEl.muted = true;
+          videoEl.playsInline = true;
+          videoEl.setAttribute('playsinline', 'true');
+          videoEl.setAttribute('muted', 'true');
+          videoEl.srcObject = stream;
+          await videoEl.play().catch(() => {});
         }
 
         // 获取权限后立刻刷新物理镜头列表（可展示主摄 / 广角 / 长焦名称）
@@ -662,73 +667,77 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
         </div>
       )}
 
-      {/* 取景框 + 实时识别叠加层 */}
-      {running && (
+      {/* 取景框 + 实时识别叠加层（保持 DOM 常驻挂载，避免 getUserMedia 回调时 videoRef 为 null 导致黑屏） */}
+      <div
+        style={{
+          display: running ? 'block' : 'none',
+          position: 'relative',
+          width: '100%',
+          aspectRatio: '4 / 3',
+          maxHeight: 360,
+          overflow: 'hidden',
+          borderRadius: 10,
+          background: '#000',
+          border: '1px solid var(--border)',
+        }}
+        onDoubleClick={() => applyZoom(zoom > 1.2 ? 1.0 : 2.0)}
+      >
+        <video
+          ref={videoRef}
+          playsInline
+          muted
+          autoPlay
+          onLoadedMetadata={() => {
+            if (videoRef.current && streamRef.current) {
+              void videoRef.current.play().catch(() => {});
+            }
+          }}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        />
+        <canvas
+          ref={canvasRef}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            pointerEvents: 'none',
+          }}
+        />
+        {/* 中心取景参考框 */}
         <div
           style={{
-            position: 'relative',
-            width: '100%',
-            aspectRatio: '4 / 3',
-            maxHeight: 360,
-            overflow: 'hidden',
+            position: 'absolute',
+            left: '20%',
+            top: '20%',
+            width: '60%',
+            height: '60%',
+            border: '2px dashed rgba(59, 130, 246, 0.75)',
             borderRadius: 10,
-            background: '#000',
-            border: '1px solid var(--border)',
+            pointerEvents: 'none',
           }}
-          onDoubleClick={() => applyZoom(zoom > 1.2 ? 1.0 : 2.0)}
+        />
+        <div
+          style={{
+            position: 'absolute',
+            left: 8,
+            right: 8,
+            bottom: 8,
+            display: 'flex',
+            justifyContent: 'space-between',
+            fontSize: 11,
+            color: '#e2e8f0',
+            background: 'rgba(15, 23, 42, 0.72)',
+            padding: '4px 8px',
+            borderRadius: 6,
+            pointerEvents: 'none',
+          }}
         >
-          <video
-            ref={videoRef}
-            playsInline
-            muted
-            autoPlay
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-          />
-          <canvas
-            ref={canvasRef}
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              pointerEvents: 'none',
-            }}
-          />
-          {/* 中心取景参考框 */}
-          <div
-            style={{
-              position: 'absolute',
-              left: '20%',
-              top: '20%',
-              width: '60%',
-              height: '60%',
-              border: '2px dashed rgba(59, 130, 246, 0.75)',
-              borderRadius: 10,
-              pointerEvents: 'none',
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              left: 8,
-              right: 8,
-              bottom: 8,
-              display: 'flex',
-              justifyContent: 'space-between',
-              fontSize: 11,
-              color: '#e2e8f0',
-              background: 'rgba(15, 23, 42, 0.72)',
-              padding: '4px 8px',
-              borderRadius: 6,
-              pointerEvents: 'none',
-            }}
-          >
-            <span>{engineLabel}</span>
-            <span className="mono">{fps} FPS · 双击画面切换 2×</span>
-          </div>
+          <span>{engineLabel}</span>
+          <span className="mono">{fps} FPS · 双击画面切换 2×</span>
         </div>
-      )}
+      </div>
     </div>
   );
 };
