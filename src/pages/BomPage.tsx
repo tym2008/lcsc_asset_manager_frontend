@@ -1,0 +1,398 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Download, Layers, Play, Plus, Trash2, Upload } from 'lucide-react';
+import { apiDownload, apiGet, apiPost, apiUpload } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+
+interface BomOverview {
+  selId: number;
+  projects: Array<Record<string, unknown>>;
+  selProject: Record<string, unknown> | null;
+  selItems: Array<Record<string, unknown>>;
+  summary: { ok: number; insufficient: number; not_found: number; unbound: number };
+  totalItems: number;
+  bomCost: { total_cost: number; item_count: number; profit_margin: number; quote_price: number };
+  platforms: Array<{ id: number; name: string }>;
+  shortage: { shortage_count: number; total_items: number; shortage_list: Array<Record<string, unknown>> };
+  bomVersions: Array<Record<string, unknown>>;
+  viewVersionId: number;
+  bomReadonly: boolean;
+}
+
+export const BomPage: React.FC = () => {
+  const { hasFeature, canViewCost } = useAuth();
+  const { toast, confirm } = useToast();
+
+  const [data, setData] = useState<BomOverview | null>(null);
+  const [projectId, setProjectId] = useState<number>(0);
+  const [versionId, setVersionId] = useState<number>(0);
+  const [filter, setFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  // Create project modal
+  const [projModal, setProjModal] = useState(false);
+  const [projName, setProjName] = useState('');
+  const [projDesc, setProjDesc] = useState('');
+
+  // Add item modal
+  const [itemModal, setItemModal] = useState(false);
+  const [itemModel, setItemModel] = useState('');
+  const [itemPartNo, setItemPartNo] = useState('');
+  const [itemQty, setItemQty] = useState('1');
+  const [itemDesig, setItemDesig] = useState('');
+
+  // Checkout modal
+  const [copies, setCopies] = useState('1');
+  const [checkoutMode, setCheckoutMode] = useState<'all_or_nothing' | 'allow_partial'>('all_or_nothing');
+
+  const load = useCallback(async (pid = projectId, ver = versionId, flt = filter) => {
+    setLoading(true);
+    try {
+      const res = await apiGet<BomOverview>('bom.overview', {
+        id: pid || undefined,
+        bom_ver: ver || undefined,
+        filter: flt || undefined,
+      });
+      setData(res);
+      if (!pid && res.projects?.length > 0) {
+        const firstId = Number(res.projects[0].id);
+        setProjectId(firstId);
+        const full = await apiGet<BomOverview>('bom.overview', { id: firstId });
+        setData(full);
+        setVersionId(full.viewVersionId || 0);
+      }
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId, versionId, filter, toast]);
+
+  useEffect(() => {
+    load(projectId, versionId, filter);
+  }, [projectId, versionId, filter, load]);
+
+  const handleCreateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiPost<{ project_id: number }>('bom.create_project', {
+        name: projName.trim(),
+        description: projDesc.trim(),
+      });
+      toast('BOM 项目创建成功', 'success');
+      setProjModal(false);
+      setProjName('');
+      setProjDesc('');
+      setProjectId(res.project_id);
+      setVersionId(0);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const handleDeleteProject = async (pid: number) => {
+    if (!(await confirm({ title: '删除 BOM 项目', message: '确认删除该 BOM 项目及其全部明细？' }))) return;
+    try {
+      await apiPost('bom.delete_project', { project_id: pid });
+      toast('项目已删除', 'success');
+      setProjectId(0);
+      setVersionId(0);
+      load(0, 0, '');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+
+  const handleAddItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiPost('bom.add_item', {
+        project_id: projectId,
+        version_id: versionId,
+        model: itemModel.trim(),
+        platform_part_no: itemPartNo.trim(),
+        qty: Number(itemQty) || 1,
+        designator: itemDesig.trim(),
+      });
+      toast('物料已添加到 BOM', 'success');
+      setItemModal(false);
+      setItemModel('');
+      setItemPartNo('');
+      setItemQty('1');
+      setItemDesig('');
+      load(projectId, versionId, filter);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const handleDeleteItem = async (itemId: number) => {
+    try {
+      await apiPost('bom.delete_item', { item_id: itemId, project_id: projectId });
+      toast('已移除', 'success');
+      load(projectId, versionId, filter);
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+
+  const handleImportBom = async (file: File) => {
+    if (!projectId) return;
+    const fd = new FormData();
+    fd.append('project_id', String(projectId));
+    fd.append('version_id', String(versionId));
+    fd.append('bom_file', file);
+    try {
+      await apiUpload('bom.import_bom', fd);
+      toast('BOM 导入完成', 'success');
+      load(projectId, versionId, filter);
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+
+  const handleCheckout = async () => {
+    if (!projectId) return;
+    if (!(await confirm({ title: '整单出库', message: `确认按 ${copies} 套数量扣减库存？`, okText: '确认出库', danger: true }))) return;
+    try {
+      await apiPost('bom.checkout', {
+        project_id: projectId,
+        version_id: versionId,
+        copies: Number(copies) || 1,
+        checkout_mode: checkoutMode,
+      });
+      toast('BOM 整单出库成功', 'success');
+      load(projectId, versionId, filter);
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '250px minmax(0, 1fr)', gap: 16 }}>
+      {/* Project Sidebar */}
+      <div className="card card-pad" style={{ height: 'fit-content' }}>
+        <div className="page-head" style={{ marginBottom: 10 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Layers size={15} /> BOM 项目
+          </div>
+          <button className="btn btn-primary btn-sm" onClick={() => setProjModal(true)}><Plus size={13} /></button>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {(data?.projects || []).map((p) => {
+            const pid = Number(p.id);
+            const active = pid === projectId;
+            return (
+              <div
+                key={pid}
+                onClick={() => { setProjectId(pid); setVersionId(0); setFilter(''); }}
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                  background: active ? 'var(--accent-dim)' : 'var(--surface2)',
+                  border: active ? '1px solid var(--accent)' : '1px solid transparent',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>{String(p.name)}</div>
+                  <div style={{ fontSize: 11, color: 'var(--text2)' }}>
+                    {String(p.status || 'draft')} · {String(p.item_count ?? 0)} 项
+                  </div>
+                </div>
+                <Trash2
+                  size={13}
+                  color="var(--red)"
+                  onClick={(e) => { e.stopPropagation(); handleDeleteProject(pid); }}
+                />
+              </div>
+            );
+          })}
+          {!loading && (!data?.projects || data.projects.length === 0) && (
+            <div style={{ fontSize: 12, color: 'var(--text2)' }}>点击右上角 + 创建第一个 BOM 项目</div>
+          )}
+        </div>
+      </div>
+
+      {/* Main BOM Workspace */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {!data?.selProject ? (
+          <div className="card card-pad" style={{ color: 'var(--text2)' }}>请选择或创建一个 BOM 项目</div>
+        ) : (
+          <>
+            <div className="card card-pad">
+              <div className="page-head" style={{ marginBottom: 10 }}>
+                <div>
+                  <div className="page-title">{String(data.selProject.name)}</div>
+                  <div className="page-sub">
+                    状态：{String(data.selProject.status || 'draft')}
+                    {canViewCost() && ` · BOM 预估成本 ¥${Number(data.bomCost?.total_cost || 0).toFixed(2)}`}
+                    {data.bomReadonly && ' · 当前版本已冻结只读'}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {!data.bomReadonly && (
+                    <>
+                      <button className="btn btn-primary btn-sm" onClick={() => setItemModal(true)}>
+                        <Plus size={13} /> 添加物料
+                      </button>
+                      <label className="btn btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                        <Upload size={13} /> 导入 BOM
+                        <input type="file" accept=".csv,.tsv,.xlsx,.xls" hidden onChange={(e) => e.target.files?.[0] && handleImportBom(e.target.files[0])} />
+                      </label>
+                    </>
+                  )}
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => apiDownload('bom.shortage_csv', { params: { project_id: projectId, version_id: versionId, quantity: copies }, fallbackFilename: `shortage_${projectId}.csv` }).catch((e) => toast((e as Error).message, 'error'))}
+                  >
+                    <Download size={13} /> 缺料清单 CSV
+                  </button>
+                </div>
+              </div>
+
+              {/* Version selector */}
+              {hasFeature('feature_bom_version') && data.bomVersions?.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                  <span style={{ fontSize: 12, color: 'var(--text2)' }}>版本：</span>
+                  <select className="select select-sm" style={{ width: 180 }} value={versionId} onChange={(e) => setVersionId(Number(e.target.value))}>
+                    {data.bomVersions.map((v) => (
+                      <option key={String(v.id)} value={Number(v.id)}>
+                        {String(v.version_name || v.version)} ({String(v.status)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Summary filter chips */}
+              <div className="toolbar" style={{ marginBottom: 10 }}>
+                {[
+                  { k: '', label: `全部 (${data.totalItems})` },
+                  { k: 'ok', label: `齐套 (${data.summary.ok})` },
+                  { k: 'insufficient', label: `库存不足 (${data.summary.insufficient})` },
+                  { k: 'not_found', label: `未匹配 (${data.summary.not_found})` },
+                  { k: 'unbound', label: `待绑定 (${data.summary.unbound})` },
+                ].map((f) => (
+                  <button key={f.k} className={`tab-btn ${filter === f.k ? 'active' : ''}`} onClick={() => setFilter(f.k)}>
+                    {f.label}
+                  </button>
+                ))}
+
+                <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input className="input input-sm mono" style={{ width: 65 }} type="number" min="1" value={copies} onChange={(e) => setCopies(e.target.value)} title="出库套数" />
+                  <select className="select select-sm" style={{ width: 120 }} value={checkoutMode} onChange={(e) => setCheckoutMode(e.target.value as typeof checkoutMode)}>
+                    <option value="all_or_nothing">严格齐套出库</option>
+                    <option value="allow_partial">允许部分出库</option>
+                  </select>
+                  <button className="btn btn-success btn-sm" onClick={handleCheckout}><Play size={13} /> 整单出库</button>
+                </div>
+              </div>
+
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>型号</th>
+                      <th>商品编号</th>
+                      <th>位号</th>
+                      <th>需求数量</th>
+                      <th>当前库存</th>
+                      <th>状态</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loading ? (
+                      <tr><td colSpan={7} style={{ textAlign: 'center', padding: 20 }}>加载中...</td></tr>
+                    ) : data.selItems.length === 0 ? (
+                      <tr><td colSpan={7} style={{ textAlign: 'center', padding: 20, color: 'var(--text2)' }}>暂无 BOM 明细</td></tr>
+                    ) : (
+                      data.selItems.map((it) => {
+                        const st = String(it.status || '');
+                        const badgeCls = st === 'ok' ? 'badge-green' : st === 'insufficient' ? 'badge-yellow' : 'badge-red';
+                        return (
+                          <tr key={String(it.id)}>
+                            <td style={{ fontWeight: 600 }}>{String(it.model || '-')}</td>
+                            <td className="mono" style={{ fontSize: 12 }}>{String(it.platform_part_no || '-')}</td>
+                            <td style={{ fontSize: 12, color: 'var(--text2)' }}>{String(it.designator || '-')}</td>
+                            <td className="mono">{String(it.qty)}</td>
+                            <td className="mono">{String(it.stock ?? 0)}</td>
+                            <td><span className={`badge ${badgeCls}`}>{st}</span></td>
+                            <td>
+                              {!data.bomReadonly && (
+                                <button className="btn btn-danger btn-sm" onClick={() => handleDeleteItem(Number(it.id))}>删除</button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Create Project Modal */}
+      {projModal && (
+        <div className="modal-backdrop" onClick={() => setProjModal(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head"><div className="modal-title">新建 BOM 项目</div></div>
+            <form onSubmit={handleCreateProject} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="form-field">
+                <label className="form-label">项目名称 *</label>
+                <input className="input" required value={projName} onChange={(e) => setProjName(e.target.value)} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">项目说明</label>
+                <input className="input" value={projDesc} onChange={(e) => setProjDesc(e.target.value)} />
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn btn-ghost" onClick={() => setProjModal(false)}>取消</button>
+                <button type="submit" className="btn btn-primary">创建</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Item Modal */}
+      {itemModal && (
+        <div className="modal-backdrop" onClick={() => setItemModal(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head"><div className="modal-title">添加 BOM 明细</div></div>
+            <form onSubmit={handleAddItem} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="form-field">
+                <label className="form-label">型号 *</label>
+                <input className="input" required value={itemModel} onChange={(e) => setItemModel(e.target.value)} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">商品编号（可选）</label>
+                <input className="input" value={itemPartNo} onChange={(e) => setItemPartNo(e.target.value)} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">单套用量</label>
+                <input className="input" type="number" min="1" required value={itemQty} onChange={(e) => setItemQty(e.target.value)} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">位号</label>
+                <input className="input" value={itemDesig} onChange={(e) => setItemDesig(e.target.value)} placeholder="如 R1, R2" />
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn btn-ghost" onClick={() => setItemModal(false)}>取消</button>
+                <button type="submit" className="btn btn-primary">添加</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
