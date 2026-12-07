@@ -1,6 +1,6 @@
 # LCSC 硬件资产管理 — 纯静态前端（独立 Git 仓库）
 
-基于 Vite + React + TypeScript 构建的纯静态单页应用（SPA），可部署到 **Cloudflare Workers (Static Assets)**、**Cloudflare Pages** 或 **EdgeOne Pages**。
+基于 Vite + React + TypeScript 构建的纯静态单页应用（SPA），可部署到 **Cloudflare Workers (Static Assets)**、**Cloudflare Pages**、**EdgeOne Pages** 或 **阿里云 ESA Pages**。
 
 ## 环境变量配置
 
@@ -42,3 +42,9 @@ npx wrangler deploy
 - **Build Command**: `npm run build`
 - **Output Directory**: `dist`
 - **Environment Variables**: `VITE_API_BASE_URL=https://你的后端域名`
+
+### 3. 阿里云 ESA Pages
+
+仓库根目录已内置 `esa.jsonc`（设置 `assets.directory: "./dist"` 与 `assets.notFoundStrategy: "singlePageApplication"`，用于接管 `BrowserRouter` 单页路由回退）：
+- 在 ESA Pages 控制台的**环境变量**中添加：`VITE_API_BASE_URL=https://你的后端域名`
+- 将包含 `esa.jsonc` 的代码提交并推送到 `main` 分支后触发部署即可。
