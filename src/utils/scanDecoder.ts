@@ -1,14 +1,23 @@
 export interface QrAliasProfile {
+  label?: string;
+  action?: 'in' | 'out';
   match?: string[];
   fields?: {
     order_no?: string[];
     platform_part_no?: string[];
     model?: string[];
     quantity?: string[];
+    [key: string]: string[] | undefined;
   };
 }
 
-export type QrAliasMap = Record<string, QrAliasProfile>;
+export interface QrAliasPlatform {
+  platform_id?: number;
+  platform_code: string;
+  formats: QrAliasProfile[];
+}
+
+export type QrAliasMap = QrAliasPlatform[] | Record<string, QrAliasProfile>;
 
 export interface DecodedScan {
   type: 'empty' | 'internal_qr' | 'platform_qr' | 'url' | 'barcode' | 'text';
@@ -52,19 +61,56 @@ function kvPick(fields: Record<string, string>, keys?: string[]): string {
 }
 
 function parseKvFormat(text: string): Record<string, string> | null {
-  const m = text.match(/^\{(.+)\}$/);
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
+
+  // 支持标准 JSON 对象格式
+  if (trimmed.includes('"')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          out[k.trim()] = v === null || v === undefined ? '' : String(v).trim();
+        }
+        return Object.keys(out).length > 0 ? out : null;
+      }
+    } catch {
+      // ignore non-JSON and fall back to KV parser
+    }
+  }
+
+  const m = trimmed.match(/^\{([\s\S]+)\}$/);
   if (!m) return null;
   const fields: Record<string, string> = {};
   for (const pair of m[1].split(',')) {
-    const kv = pair.split(':');
-    if (kv.length >= 2) {
-      fields[kv[0].trim()] = kv.slice(1).join(':').trim();
+    const idx = pair.indexOf(':');
+    if (idx > 0) {
+      const key = pair.slice(0, idx).trim();
+      const val = pair.slice(idx + 1).trim();
+      if (key !== '') {
+        fields[key] = val;
+      }
     }
   }
-  return fields;
+  return Object.keys(fields).length > 0 ? fields : null;
 }
 
-export function decodeScanText(rawText: string, aliases: QrAliasMap = {}): DecodedScan {
+function iterAliasRules(aliases: QrAliasMap): Array<{ code: string; def: QrAliasProfile }> {
+  if (Array.isArray(aliases)) {
+    const list: Array<{ code: string; def: QrAliasProfile }> = [];
+    for (const plat of aliases) {
+      if (!plat || !Array.isArray(plat.formats)) continue;
+      for (const fmt of plat.formats) {
+        list.push({ code: plat.platform_code || '', def: fmt });
+      }
+    }
+    return list;
+  }
+  return Object.entries(aliases || {}).map(([code, def]) => ({ code, def }));
+}
+
+export function decodeScanText(rawText: string, aliases: QrAliasMap = []): DecodedScan {
   const text = (rawText || '').trim();
   if (!text) {
     return {
@@ -102,8 +148,8 @@ export function decodeScanText(rawText: string, aliases: QrAliasMap = {}): Decod
       }
     }
 
-    // 2. 平台自定义 KV 码
-    for (const [code, def] of Object.entries(aliases)) {
+    // 2. 平台配置词典 KV 码（兼容后端数组结构与平面字典结构）
+    for (const { code, def } of iterAliasRules(aliases)) {
       const need = def.match || [];
       if (need.length > 0 && need.every((k) => kvGet(fields, k) !== '')) {
         const pick = def.fields || {};
@@ -115,15 +161,35 @@ export function decodeScanText(rawText: string, aliases: QrAliasMap = {}): Decod
           partNo: kvPick(fields, pick.platform_part_no),
           model: kvPick(fields, pick.model),
           qty: parseInt(kvPick(fields, pick.quantity), 10) || 1,
-          scanType: null,
+          scanType: def.action === 'in' || def.action === 'out' ? def.action : null,
           fields,
           raw: text,
         };
       }
     }
+
+    // 3. 通用 KV 码兜底（如 LCSC/立创 {on:...,pc:...,pm:...,qty:...} 或常见键名）
+    const fallbackPartNo = kvPick(fields, ['pc', 'pn', 'part_no', 'platform_part_no', 'code', 'sku']);
+    const fallbackModel = kvPick(fields, ['pm', 'model', 'mpn', 'spec']);
+    const fallbackOrderNo = kvPick(fields, ['on', 'order_no', 'order']);
+    const fallbackQty = parseInt(kvPick(fields, ['qty', 'quantity', 'count', 'num']), 10) || 1;
+    if (fallbackPartNo || fallbackModel || fallbackOrderNo) {
+      return {
+        type: 'platform_qr',
+        internalId: 0,
+        platformCode: fallbackPartNo && /^C\d+$/i.test(fallbackPartNo) ? 'lcsc' : '',
+        orderNo: fallbackOrderNo,
+        partNo: fallbackPartNo,
+        model: fallbackModel,
+        qty: fallbackQty,
+        scanType: fallbackOrderNo ? 'in' : null,
+        fields,
+        raw: text,
+      };
+    }
   }
 
-  // 3. P00001 内部码前缀
+  // 4. P00001 内部码前缀
   const pCode = text.match(/^P0*(\d+)$/i);
   if (pCode) {
     return {
@@ -140,7 +206,7 @@ export function decodeScanText(rawText: string, aliases: QrAliasMap = {}): Decod
     };
   }
 
-  // 4. URL 模式提取料号
+  // 5. URL 模式提取料号
   if (/^https?:\/\//i.test(text)) {
     for (const pat of URL_PATTERNS) {
       const m = text.match(pat.regex);
@@ -161,7 +227,7 @@ export function decodeScanText(rawText: string, aliases: QrAliasMap = {}): Decod
     }
   }
 
-  // 5. 条码/料号/型号直传
+  // 6. 条码/料号/型号直传
   return {
     type: /^[A-Za-z0-9._-]+$/.test(text) ? 'barcode' : 'text',
     internalId: 0,

@@ -221,7 +221,7 @@ export const ScanPage: React.FC = () => {
       return;
     }
 
-    const dec = decodeScanText(trimmed, overview?.qr_aliases || {});
+    const dec = decodeScanText(trimmed, overview?.qr_aliases || []);
     if (dec.type === 'empty') {
       toast('未识别到有效条码内容', 'warning');
       return;
@@ -261,6 +261,7 @@ export const ScanPage: React.FC = () => {
     try {
       const res = await apiPost<ScanResolveResponse>('stock.scan_resolve', {
         raw: trimmed,
+        barcode: dec.partNo || '',
         part_no: dec.partNo,
         model: dec.model,
         internal_id: dec.internalId,
@@ -343,6 +344,7 @@ export const ScanPage: React.FC = () => {
         await apiPost(action, {
           ajax: '1',
           raw: scanDecoded.raw,
+          barcode: selectedPart.part_no || scanDecoded.partNo,
           part_no: selectedPart.part_no || scanDecoded.partNo,
           model: selectedPart.model || scanDecoded.model,
           internal_id: selectedPart.internal_id || scanDecoded.internalId,
@@ -391,6 +393,7 @@ export const ScanPage: React.FC = () => {
         await apiPost('stock.scan_in', {
           ajax: '1',
           internal_id: created.internal_id || 0,
+          barcode: created.platform_part_no || scanNewForm.platform_part_no.trim(),
           part_no: created.platform_part_no || scanNewForm.platform_part_no.trim(),
           platform_id: scanNewForm.platform_id || defaultPlatId,
           qty: qtyNum,
