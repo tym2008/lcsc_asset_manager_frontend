@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Layers, Play, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, Layers, Link2, Play, Plus, Trash2, Upload } from 'lucide-react';
 import { apiDownload, apiGet, apiPost, apiUpload } from '../api/client';
+import { BomBindPartModal, type BomBindTargetItem } from '../components/BomBindPartModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -44,6 +45,9 @@ export const BomPage: React.FC = () => {
   // Checkout modal
   const [copies, setCopies] = useState('1');
   const [checkoutMode, setCheckoutMode] = useState<'all_or_nothing' | 'allow_partial'>('all_or_nothing');
+
+  // Manual bind modal
+  const [bindTarget, setBindTarget] = useState<BomBindTargetItem | null>(null);
 
   const load = useCallback(async (pid = projectId, ver = versionId, flt = filter) => {
     setLoading(true);
@@ -303,7 +307,7 @@ export const BomPage: React.FC = () => {
                       <th>需求数量</th>
                       <th>当前库存</th>
                       <th>状态</th>
-                      <th>操作</th>
+                      <th style={{ textAlign: 'right' }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -314,18 +318,89 @@ export const BomPage: React.FC = () => {
                     ) : (
                       data.selItems.map((it) => {
                         const st = String(it.status || '');
+                        const matchType = String(it.match_type || '');
+                        const partObj = (it.part && typeof it.part === 'object' ? it.part : null) as Record<string, unknown> | null;
+                        const explicitPartId = Number(it.part_id || 0);
+                        const matchedPartId = Number(partObj?.id || 0);
+                        const boundModel = String(partObj?.model || '');
+                        const boundPartNo = String(partObj?.platform_part_no || '');
+                        const boundPackage = String(partObj?.package || '');
+                        const refText = String(it.reference || it.designator || '-');
                         const badgeCls = st === 'ok' ? 'badge-green' : st === 'insufficient' ? 'badge-yellow' : 'badge-red';
+                        const statusLabel =
+                          st === 'ok'
+                            ? '齐套'
+                            : st === 'insufficient'
+                              ? '库存不足'
+                              : st === 'unbound'
+                                ? '待绑定'
+                                : '未匹配';
+                        const needManualBind = st === 'not_found' || st === 'unbound' || explicitPartId <= 0;
+                        const openBind = () =>
+                          setBindTarget({
+                            id: Number(it.id),
+                            part_id: explicitPartId,
+                            model: String(it.model || ''),
+                            platform_part_no: String(it.platform_part_no || ''),
+                            qty: Number(it.qty || 1),
+                            reference: refText === '-' ? '' : refText,
+                            boundPartModel: boundModel || undefined,
+                            boundPartNo: boundPartNo || undefined,
+                          });
                         return (
                           <tr key={String(it.id)}>
-                            <td style={{ fontWeight: 600 }}>{String(it.model || '-')}</td>
-                            <td className="mono" style={{ fontSize: 12 }}>{String(it.platform_part_no || '-')}</td>
-                            <td style={{ fontSize: 12, color: 'var(--text2)' }}>{String(it.designator || '-')}</td>
+                            <td>
+                              <div style={{ fontWeight: 600 }}>{String(it.model || '-')}</div>
+                              {matchedPartId > 0 && (boundModel && boundModel !== String(it.model || '') || explicitPartId > 0) && (
+                                <div style={{ fontSize: 11, color: 'var(--text2)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                                  <span style={{ color: explicitPartId > 0 ? 'var(--accent)' : 'var(--text3)' }}>
+                                    {matchType === 'bound' || explicitPartId > 0 ? '已绑定：' : '自动匹配：'}
+                                  </span>
+                                  <span>{boundModel || boundPartNo}</span>
+                                  {boundPackage && <span>· {boundPackage}</span>}
+                                </div>
+                              )}
+                            </td>
+                            <td className="mono" style={{ fontSize: 12 }}>
+                              <div>{String(it.platform_part_no || '-')}</div>
+                              {matchedPartId > 0 && boundPartNo && boundPartNo !== String(it.platform_part_no || '') && (
+                                <div style={{ fontSize: 11, color: 'var(--text2)' }}>→ {boundPartNo}</div>
+                              )}
+                            </td>
+                            <td style={{ fontSize: 12, color: 'var(--text2)' }}>{refText}</td>
                             <td className="mono">{String(it.qty)}</td>
                             <td className="mono">{String(it.stock ?? 0)}</td>
-                            <td><span className={`badge ${badgeCls}`}>{st}</span></td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                                <span className={`badge ${badgeCls}`}>{statusLabel}</span>
+                                {explicitPartId > 0 && (
+                                  <span className="badge badge-blue" style={{ fontSize: 10 }}>已绑定</span>
+                                )}
+                              </div>
+                            </td>
                             <td>
                               {!data.bomReadonly && (
-                                <button className="btn btn-danger btn-sm" onClick={() => handleDeleteItem(Number(it.id))}>删除</button>
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm ${needManualBind ? 'btn-primary' : 'btn-ghost'}`}
+                                    onClick={openBind}
+                                    title={explicitPartId > 0 ? '更换或解除绑定的库存物料' : '搜索并手动绑定到库存物料'}
+                                  >
+                                    <Link2 size={13} />
+                                    <span>{explicitPartId > 0 ? '改绑' : '绑定物料'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ color: 'var(--red)', padding: '4px 7px' }}
+                                    onClick={() => handleDeleteItem(Number(it.id))}
+                                    title="删除该行"
+                                    aria-label="删除该行"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
                               )}
                             </td>
                           </tr>
@@ -393,6 +468,14 @@ export const BomPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Manual Bind Inventory Part Modal */}
+      <BomBindPartModal
+        open={Boolean(bindTarget)}
+        projectId={projectId}
+        item={bindTarget}
+        onClose={() => setBindTarget(null)}
+        onSuccess={() => load(projectId, versionId, filter)}
+      />
     </div>
   );
 };
