@@ -37,7 +37,7 @@ npx wrangler deploy
 
 ### 2. EdgeOne Pages
 
-仓库根目录已内置 `edgeone.json` 与 `public/_redirects`：
+仓库根目录已内置 `edgeone.json`：
 - **Framework Preset**: Vite
 - **Build Command**: `npm run build`
 - **Output Directory**: `dist`
