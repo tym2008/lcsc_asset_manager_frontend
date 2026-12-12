@@ -1,0 +1,640 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Bluetooth,
+  CheckCircle2,
+  Printer,
+  RefreshCw,
+  Sliders,
+  Usb,
+  X,
+} from 'lucide-react';
+import { useToast } from '../context/ToastContext';
+import { loadLabelConfig, saveLabelConfig } from '../sdk/labelConfigStore';
+import {
+  DEFAULT_PRINTER_SETTINGS,
+  createBuiltinTemplates,
+  type LabelDataItem,
+  type LabelDpi,
+  type LabelTemplate,
+  type PrinterBrand,
+  type PrinterSettings,
+} from '../sdk/labelTemplates';
+import { detectDtpWebPrinters, printLabels, type DtpWebPrinterOption } from '../sdk/printerManager';
+import { isWebBluetoothSupported, puquBleClient } from '../sdk/puquWebBluetooth';
+import { LabelPreviewCanvas } from './LabelPreviewCanvas';
+import { LabelTemplateEditor } from './LabelTemplateEditor';
+
+interface LabelPrintModalProps {
+  open: boolean;
+  mode: 'checkout' | 'print';
+  title?: string;
+  items: LabelDataItem[];
+  onClose: () => void;
+  onConfirmCheckout?: () => Promise<void>;
+}
+
+const SPEED_LABELS = ['最慢 (0)', '较慢 (1)', '正常 (2)', '较快 (3)', '最快 (4)'];
+
+export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
+  open,
+  mode,
+  title,
+  items,
+  onClose,
+  onConfirmCheckout,
+}) => {
+  const { toast } = useToast();
+
+  const [templates, setTemplates] = useState<LabelTemplate[]>(() => createBuiltinTemplates());
+  const [printer, setPrinter] = useState<PrinterSettings>({ ...DEFAULT_PRINTER_SETTINGS });
+  const [editingTemplate, setEditingTemplate] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  // Printer connection status
+  const [dtpAvailable, setDtpAvailable] = useState<boolean | null>(null);
+  const [dtpPrinters, setDtpPrinters] = useState<DtpWebPrinterOption[]>([]);
+  const [dtpChecking, setDtpChecking] = useState(false);
+
+  const [puquVersion, setPuquVersion] = useState(0);
+  const [puquConnecting, setPuquConnecting] = useState(false);
+
+  // Selection & copies
+  const [selectedMap, setSelectedMap] = useState<Record<number, boolean>>({});
+  const [copiesMap, setCopiesMap] = useState<Record<number, number>>({});
+  const [previewIdx, setPreviewIdx] = useState(0);
+
+  // Print & checkout states
+  const [printing, setPrinting] = useState(false);
+  const [printProgress, setPrintProgress] = useState('');
+  const [printedCount, setPrintedCount] = useState(0);
+  const [confirmingOut, setConfirmingOut] = useState(false);
+
+  const checkDtp = useCallback(async () => {
+    setDtpChecking(true);
+    try {
+      const res = await detectDtpWebPrinters();
+      setDtpAvailable(res.available);
+      setDtpPrinters(res.printers);
+      if (res.available && res.printers.length > 0) {
+        setPrinter((prev) =>
+          prev.printerName && res.printers.some((p) => p.name === prev.printerName)
+            ? prev
+            : { ...prev, printerName: res.printers[0].name },
+        );
+      }
+    } finally {
+      setDtpChecking(false);
+    }
+  }, []);
+
+  // Load config & reset item selection when modal opens
+  useEffect(() => {
+    if (!open) return;
+    setEditingTemplate(false);
+    setPrintedCount(0);
+    setPrintProgress('');
+    setPreviewIdx(0);
+
+    const nextSel: Record<number, boolean> = {};
+    const nextCop: Record<number, number> = {};
+    items.forEach((it, idx) => {
+      nextSel[idx] = true;
+      nextCop[idx] = Math.max(1, Number(it.copies || 1));
+    });
+    setSelectedMap(nextSel);
+    setCopiesMap(nextCop);
+
+    loadLabelConfig().then((cfg) => {
+      setTemplates(cfg.templates);
+      setPrinter(cfg.printer);
+      if (cfg.printer.brand === 'dtpweb') {
+        void checkDtp();
+      }
+    });
+  }, [open, items, checkDtp]);
+
+  // Subscribe to PUQU BLE connection updates
+  useEffect(() => {
+    return puquBleClient.subscribe(() => setPuquVersion((v) => v + 1));
+  }, []);
+
+  // Escape key closes modal when idle
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !printing && !confirmingOut) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, printing, confirmingOut, onClose]);
+
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.id === printer.activeTemplateId) || templates[0],
+    [templates, printer.activeTemplateId],
+  );
+
+  const selectedItems = useMemo(() => {
+    return items
+      .map((it, idx) => ({ ...it, copies: copiesMap[idx] || 1, _idx: idx }))
+      .filter((it) => selectedMap[it._idx]);
+  }, [items, selectedMap, copiesMap]);
+
+  const allSelected = items.length > 0 && selectedItems.length === items.length;
+  const focusedItem = items[previewIdx] || items[0] || {
+    id: 0,
+    model: '示例物料',
+    productName: '贴片电容 100nF 50V',
+    partNo: 'C1525',
+    category: '贴片电容',
+    packageName: '0402',
+    brand: '风华(FH)',
+    qty: 10,
+    stock: 100,
+    location: 'A1-02',
+    mode: 'out',
+  };
+
+  if (!open) return null;
+
+  const handleConnectPuqu = async () => {
+    if (!isWebBluetoothSupported()) {
+      toast('当前浏览器不支持 Web Bluetooth，请使用桌面/Android Chrome 或 Edge（HTTPS）', 'warning');
+      return;
+    }
+    setPuquConnecting(true);
+    try {
+      await puquBleClient.connect();
+      setPuquVersion((v) => v + 1);
+      if (puquBleClient.point === 300) {
+        setPrinter((prev) => ({ ...prev, dpi: 300 }));
+      }
+      toast(`已连接普趣蓝牙打印机：${puquBleClient.deviceName}`, 'success');
+    } catch (e) {
+      toast((e as Error).message || '连接普趣蓝牙失败', 'error');
+    } finally {
+      setPuquConnecting(false);
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    setSavingConfig(true);
+    try {
+      await saveLabelConfig(templates, printer);
+      toast('标签模板与打印机配置已保存', 'success');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handlePrintSelected = async () => {
+    if (selectedItems.length === 0) {
+      toast('请先勾选至少 1 个需要打印的物料标签', 'warning');
+      return;
+    }
+    setPrinting(true);
+    setPrintProgress('准备打印...');
+    try {
+      await saveLabelConfig(templates, printer);
+      await printLabels(selectedItems, activeTemplate, printer, (done, total) => {
+        setPrintProgress(`正在打印 ${done} / ${total}`);
+      });
+      const totalCopies = selectedItems.reduce((sum, it) => sum + Math.max(1, it.copies || 1), 0);
+      setPrintedCount((prev) => prev + totalCopies);
+      toast(`已发送 ${totalCopies} 张标签到打印机`, 'success');
+    } catch (e) {
+      toast((e as Error).message || '打印失败', 'error');
+    } finally {
+      setPrinting(false);
+      setPrintProgress('');
+    }
+  };
+
+  const handleConfirmStep = async () => {
+    if (!onConfirmCheckout || confirmingOut) return;
+    setConfirmingOut(true);
+    try {
+      await onConfirmCheckout();
+      onClose();
+    } catch (e) {
+      toast((e as Error).message || '出库执行失败', 'error');
+    } finally {
+      setConfirmingOut(false);
+    }
+  };
+
+  const busy = printing || confirmingOut;
+
+  return (
+    <div
+      className="modal-backdrop"
+      onClick={() => !busy && onClose()}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="label-print-modal-title"
+    >
+      <div className="modal-box lg" style={{ maxWidth: 960 }} onClick={(e) => e.stopPropagation()}>
+        {/* Header */}
+        <div className="modal-head" style={{ marginBottom: 12 }}>
+          <div>
+            <div id="label-print-modal-title" className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Printer size={18} style={{ color: 'var(--accent)' }} />
+              <span>{title || (mode === 'checkout' ? '出库标签打印与确认' : '专用标签打印')}</span>
+            </div>
+            {mode === 'checkout' && (
+              <div style={{ fontSize: 12, color: 'var(--text2)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className="badge badge-blue">① 先打印所需标签（支持全选）</span>
+                <span>→</span>
+                <span className="badge badge-gray">② 点击右下角「确认出库」扣减库存</span>
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${editingTemplate ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => setEditingTemplate((v) => !v)}
+              disabled={busy}
+            >
+              <Sliders size={13} /> {editingTemplate ? '返回打印面板' : '编辑模板'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: '4px 6px' }}
+              onClick={onClose}
+              disabled={busy}
+              aria-label="关闭弹窗"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {editingTemplate ? (
+          <LabelTemplateEditor
+            templates={templates}
+            printer={printer}
+            sampleItem={focusedItem}
+            onChangeTemplates={setTemplates}
+            onChangePrinter={setPrinter}
+            onSaveConfig={handleSaveConfig}
+            saving={savingConfig}
+            compact
+          />
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(280px, 0.95fr)', gap: 14, alignItems: 'start' }}>
+            {/* Left column: Printer settings + Printable queue */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {/* Printer Driver & Params */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 8,
+                  background: 'var(--surface2)',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  <span style={{ fontWeight: 600, fontSize: 13 }}>连接专用标签打印机</span>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    {(
+                      [
+                        { id: 'dtpweb', label: '德佟 Detong' },
+                        { id: 'puqu', label: '普趣 PUQU' },
+                        { id: 'browser', label: '浏览器打印' },
+                      ] as Array<{ id: PrinterBrand; label: string }>
+                    ).map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        className={`btn btn-sm ${printer.brand === b.id ? 'btn-primary' : 'btn-ghost'}`}
+                        onClick={() => {
+                          setPrinter((prev) => ({ ...prev, brand: b.id }));
+                          if (b.id === 'dtpweb') void checkDtp();
+                        }}
+                      >
+                        {b.id === 'puqu' ? <Bluetooth size={12} /> : b.id === 'dtpweb' ? <Usb size={12} /> : <Printer size={12} />}
+                        {b.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Driver-specific connection row */}
+                {printer.brand === 'dtpweb' && (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <select
+                      className="select select-sm"
+                      style={{ flex: 1, minWidth: 160 }}
+                      value={printer.printerName}
+                      onChange={(e) => setPrinter((prev) => ({ ...prev, printerName: e.target.value }))}
+                    >
+                      {dtpPrinters.length === 0 ? (
+                        <option value="">
+                          {dtpAvailable === false ? '未检测到 DTPWeb 打印助手' : '请先检测或连接德佟打印机'}
+                        </option>
+                      ) : (
+                        dtpPrinters.map((p) => (
+                          <option key={p.name} value={p.name}>
+                            {p.label || p.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => void checkDtp()} disabled={dtpChecking}>
+                      <RefreshCw size={12} /> {dtpChecking ? '检测中...' : '刷新设备'}
+                    </button>
+                    <span className={`badge ${dtpAvailable && dtpPrinters.length > 0 ? 'badge-green' : 'badge-yellow'}`}>
+                      {dtpAvailable && dtpPrinters.length > 0 ? `已就绪 (${dtpPrinters.length})` : dtpAvailable ? '助手在线/无设备' : '待启动助手'}
+                    </span>
+                  </div>
+                )}
+
+                {printer.brand === 'puqu' && (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-v={puquVersion}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleConnectPuqu()}
+                      disabled={puquConnecting}
+                    >
+                      <Bluetooth size={13} /> {puquConnecting ? '正在搜索配对...' : puquBleClient.isConnected ? '切换蓝牙设备' : '连接普趣蓝牙'}
+                    </button>
+                    {puquBleClient.isConnected ? (
+                      <>
+                        <span className="badge badge-green">
+                          {puquBleClient.deviceName} · {puquBleClient.point}dpi · {puquBleClient.getStatusText()}
+                        </span>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => puquBleClient.disconnect()}>
+                          断开
+                        </button>
+                      </>
+                    ) : (
+                      <span className="badge badge-gray">
+                        {isWebBluetoothSupported() ? '未连接（点击左侧配对）' : '当前浏览器不支持蓝牙'}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {printer.brand === 'browser' && (
+                  <div style={{ fontSize: 12, color: 'var(--text2)' }}>
+                    将按精确毫米尺寸（{activeTemplate.widthMm}×{activeTemplate.heightMm}mm）生成矢量位图并调用系统打印对话框。
+                  </div>
+                )}
+
+                {/* Template, DPI, Darkness, Speed */}
+                <div className="form-grid" style={{ gap: 8 }}>
+                  <div className="form-field">
+                    <label className="form-label">标签模板尺寸</label>
+                    <select
+                      className="select select-sm"
+                      value={printer.activeTemplateId}
+                      onChange={(e) => setPrinter((prev) => ({ ...prev, activeTemplateId: e.target.value }))}
+                    >
+                      {templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">打印头分辨率</label>
+                    <select
+                      className="select select-sm"
+                      value={printer.dpi}
+                      onChange={(e) => setPrinter((prev) => ({ ...prev, dpi: Number(e.target.value) as LabelDpi }))}
+                    >
+                      <option value={203}>203 DPI（8点/mm）</option>
+                      <option value={300}>300 DPI（12点/mm）</option>
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">打印浓度：{printer.darkness}</label>
+                    <input
+                      type="range"
+                      min={0}
+                      max={14}
+                      value={printer.darkness}
+                      onChange={(e) => setPrinter((prev) => ({ ...prev, darkness: Number(e.target.value) }))}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">打印速度：{SPEED_LABELS[printer.speed] || printer.speed}</label>
+                    <input
+                      type="range"
+                      min={0}
+                      max={4}
+                      value={printer.speed}
+                      onChange={(e) => setPrinter((prev) => ({ ...prev, speed: Number(e.target.value) }))}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Selectable Print Items List */}
+              <div style={{ border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
+                <div
+                  style={{
+                    padding: '8px 12px',
+                    background: 'var(--surface2)',
+                    borderBottom: '1px solid var(--border)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 12,
+                  }}
+                >
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const next: Record<number, boolean> = {};
+                        items.forEach((_, idx) => {
+                          next[idx] = checked;
+                        });
+                        setSelectedMap(next);
+                      }}
+                    />
+                    <span>全选待打印物料（{selectedItems.length} / {items.length}）</span>
+                  </label>
+                  {printedCount > 0 && (
+                    <span className="badge badge-green" style={{ gap: 4 }}>
+                      <CheckCircle2 size={11} /> 本轮已发送 {printedCount} 张
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ maxHeight: 240, overflowY: 'auto' }}>
+                  {items.map((it, idx) => {
+                    const checked = Boolean(selectedMap[idx]);
+                    const focused = idx === previewIdx;
+                    return (
+                      <div
+                        key={`${it.id}-${idx}`}
+                        onClick={() => setPreviewIdx(idx)}
+                        style={{
+                          padding: '8px 12px',
+                          borderBottom: idx === items.length - 1 ? 'none' : '1px solid var(--border)',
+                          background: focused ? 'var(--accent-dim)' : undefined,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            style={{ marginTop: 3 }}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setSelectedMap((prev) => ({ ...prev, [idx]: e.target.checked }))}
+                          />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span>{it.model || it.productName || '-'}</span>
+                              {it.partNo && <span className="badge badge-blue mono" style={{ fontSize: 10 }}>{it.partNo}</span>}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--text2)', marginTop: 2 }}>
+                              {[
+                                it.productName || '',
+                                it.category ? `类别:${it.category}` : '',
+                                it.packageName ? `封装:${it.packageName}` : '',
+                                it.brand ? `品牌:${it.brand}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
+                            数量:{it.qty}
+                          </span>
+                          <input
+                            type="number"
+                            className="input input-sm mono"
+                            style={{ width: 52, textAlign: 'center' }}
+                            min={1}
+                            max={50}
+                            value={copiesMap[idx] || 1}
+                            onChange={(e) =>
+                              setCopiesMap((prev) => ({ ...prev, [idx]: Math.max(1, Math.min(50, Number(e.target.value) || 1)) }))
+                            }
+                            title="打印份数"
+                          />
+                          <span style={{ fontSize: 11, color: 'var(--text3)' }}>份</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Right column: WYSIWYG Label Preview + Data Summary */}
+            <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontWeight: 700, fontSize: 13 }}>标签效果预览</span>
+                <span style={{ fontSize: 11, color: 'var(--text2)' }}>点击左侧行切换预览</span>
+              </div>
+
+              <LabelPreviewCanvas
+                item={focusedItem}
+                template={activeTemplate}
+                dpi={printer.dpi}
+                qtySource={printer.qtySource}
+                maxDisplayWidth={320}
+              />
+
+              <div
+                style={{
+                  fontSize: 12,
+                  background: 'var(--surface2)',
+                  borderRadius: 8,
+                  padding: '8px 10px',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: '4px 10px',
+                }}
+              >
+                <div>物料名称：<strong>{focusedItem.productName || focusedItem.model || '-'}</strong></div>
+                <div>商品编号：<strong className="mono">{focusedItem.partNo || focusedItem.partCode || '-'}</strong></div>
+                <div>商品类别：<strong>{focusedItem.category || '-'}</strong></div>
+                <div>封装：<strong>{focusedItem.packageName || '-'}</strong></div>
+                <div>品牌：<strong>{focusedItem.brand || '-'}</strong></div>
+                <div>数量：<strong className="mono">{printer.qtySource === 'stock' ? focusedItem.stock : focusedItem.qty}</strong></div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Google Material Dialog Action Bar */}
+        <div className="modal-foot" style={{ justifyContent: 'space-between', alignItems: 'center', marginTop: 16 }}>
+          <div style={{ fontSize: 12, color: 'var(--text2)' }}>
+            {printProgress || (
+              mode === 'checkout'
+                ? '可先打印标签，也可跳过打印直接确认出库'
+                : '支持德佟 DTPWeb、普趣蓝牙 BLE 及系统打印'
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {mode === 'checkout' ? (
+              <>
+                <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
+                  取消出库
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                  onClick={() => void handlePrintSelected()}
+                  disabled={busy || selectedItems.length === 0}
+                >
+                  <Printer size={14} /> {printing ? '打印中...' : `打印标签 (${selectedItems.length})`}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleConfirmStep()}
+                  disabled={busy}
+                >
+                  <CheckCircle2 size={14} /> {confirmingOut ? '出库中...' : printedCount > 0 ? '确认出库' : '下一步：确认出库'}
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handlePrintSelected()}
+                  disabled={busy || selectedItems.length === 0}
+                >
+                  <Printer size={14} /> {printing ? '打印中...' : `立即打印 (${selectedItems.length})`}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

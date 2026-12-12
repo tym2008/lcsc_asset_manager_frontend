@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDownLeft, ArrowUpRight, CloudDownload, Copy, Download, Edit2, Eye, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { apiDownload, apiGet, apiPost, apiThumbUrl } from '../api/client';
+import { LabelPrintModal } from '../components/LabelPrintModal';
 import { PartDetailDrawer } from '../components/PartDetailDrawer';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import type { LabelDataItem } from '../sdk/labelTemplates';
 import { formatPartCode } from '../utils/scanDecoder';
 
 interface PartRow {
@@ -88,6 +90,13 @@ export const PartsPage: React.FC = () => {
     qty: '1',
     cost: '0',
   });
+
+  // Pre-checkout Label Print Modal for manual_out
+  const [manualOutPrint, setManualOutPrint] = useState<{
+    open: boolean;
+    items: LabelDataItem[];
+    payload: Record<string, string | number> | null;
+  }>({ open: false, items: [], payload: null });
 
   const loadBootstrap = useCallback(async () => {
     try {
@@ -273,22 +282,64 @@ export const PartsPage: React.FC = () => {
   const handleStockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stockModal.part) return;
+    const part = stockModal.part;
+    const outQty = Number(stockModal.qty || 0);
+    const payload = {
+      id: part.id,
+      part_id: part.id,
+      change_type: stockModal.type,
+      qty: stockModal.qty,
+      unit_cost: stockModal.unit_cost || '0',
+      is_sample: stockModal.is_sample ? '1' : '0',
+      remark: stockModal.remark,
+    };
+
+    // 手动出库先弹出标签打印窗口，打印后下一步再确认出库
+    if (stockModal.type === 'manual_out') {
+      if (outQty <= 0) {
+        toast('出库数量必须大于 0', 'warning');
+        return;
+      }
+      const cats = catMap[part.id] || [];
+      const catText = part.product_type || cats.join(' / ');
+      const labelItem: LabelDataItem = {
+        id: part.id,
+        internalId: part.internal_id,
+        partCode: formatPartCode(part.internal_id),
+        model: part.model,
+        productName: part.product_name || part.model,
+        partNo: part.platform_part_no || part.customer_part_no || '',
+        category: catText,
+        packageName: part.package || '',
+        brand: part.brand || '',
+        qty: outQty,
+        stock: part.stock,
+        location: part.location || '',
+        remark: stockModal.remark || '',
+        mode: 'out',
+        copies: 1,
+      };
+      setStockModal({ ...stockModal, open: false });
+      setManualOutPrint({ open: true, items: [labelItem], payload });
+      return;
+    }
+
     try {
-      await apiPost('stock.change', {
-        id: stockModal.part.id,
-        part_id: stockModal.part.id,
-        change_type: stockModal.type,
-        qty: stockModal.qty,
-        unit_cost: stockModal.unit_cost || '0',
-        is_sample: stockModal.is_sample ? '1' : '0',
-        remark: stockModal.remark,
-      });
+      await apiPost('stock.change', payload);
       toast('库存操作成功', 'success');
       setStockModal({ ...stockModal, open: false });
       loadList();
     } catch (err) {
       toast((err as Error).message, 'error');
     }
+  };
+
+  const confirmManualOutCheckout = async () => {
+    if (!manualOutPrint.payload) return;
+    await apiPost('stock.change', manualOutPrint.payload);
+    toast('手动出库成功', 'success');
+    setManualOutPrint({ open: false, items: [], payload: null });
+    loadList();
   };
 
   const handleBatchSubmit = async (e: React.FormEvent) => {
@@ -712,6 +763,16 @@ export const PartsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Manual Stock-Out Pre-Print & Confirm Modal */}
+      <LabelPrintModal
+        open={manualOutPrint.open}
+        mode="checkout"
+        title="手动出库 · 标签打印与出库确认"
+        items={manualOutPrint.items}
+        onClose={() => setManualOutPrint({ open: false, items: [], payload: null })}
+        onConfirmCheckout={confirmManualOutCheckout}
+      />
     </div>
   );
 };

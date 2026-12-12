@@ -1,0 +1,136 @@
+import QRCode from 'qrcode';
+import {
+  buildLabelQrPayload,
+  resolveFieldText,
+  type LabelDataItem,
+  type LabelDpi,
+  type LabelTemplate,
+  type QtySource,
+} from './labelTemplates';
+
+export function getDotsPerMm(dpi: LabelDpi): number {
+  return dpi >= 300 ? 12 : 8;
+}
+
+function fitEllipsis(ctx: CanvasRenderingContext2D, text: string, maxWidthPx: number): string {
+  if (maxWidthPx <= 4 || ctx.measureText(text).width <= maxWidthPx) return text;
+  let end = text.length;
+  while (end > 1 && ctx.measureText(text.slice(0, end) + '…').width > maxWidthPx) {
+    end--;
+  }
+  return text.slice(0, Math.max(1, end)) + '…';
+}
+
+export async function renderLabelToCanvas(
+  canvas: HTMLCanvasElement,
+  item: LabelDataItem,
+  template: LabelTemplate,
+  dpi: LabelDpi,
+  qtySource: QtySource,
+): Promise<void> {
+  const pxPerMm = getDotsPerMm(dpi);
+  const widthPx = Math.max(64, Math.round(template.widthMm * pxPerMm));
+  const heightPx = Math.max(48, Math.round(template.heightMm * pxPerMm));
+
+  canvas.width = widthPx;
+  canvas.height = heightPx;
+
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, widthPx, heightPx);
+
+  const lineThick = Math.max(1, Math.round(0.28 * pxPerMm));
+  ctx.strokeStyle = '#000000';
+  ctx.fillStyle = '#000000';
+
+  if (template.showBorder) {
+    const pad = Math.max(2, Math.round(0.4 * pxPerMm));
+    ctx.lineWidth = lineThick;
+    ctx.strokeRect(pad, pad, widthPx - pad * 2, heightPx - pad * 2);
+  }
+
+  if (template.showDivider && template.dividerY > 0 && template.dividerY < template.heightMm) {
+    const dy = Math.round(template.dividerY * pxPerMm);
+    const padX = Math.max(2, Math.round(0.8 * pxPerMm));
+    ctx.lineWidth = lineThick;
+    ctx.beginPath();
+    ctx.moveTo(padX, dy);
+    ctx.lineTo(widthPx - padX, dy);
+    ctx.stroke();
+  }
+
+  for (const el of template.elements) {
+    if (!el.visible) continue;
+    const xPx = Math.round(el.x * pxPerMm);
+    const yPx = Math.round(el.y * pxPerMm);
+    const wPx = Math.max(8, Math.round(el.width * pxPerMm));
+    const hPx = Math.max(8, Math.round(el.height * pxPerMm));
+
+    if (el.key === 'qr') {
+      const qrSize = Math.max(24, Math.min(wPx, hPx));
+      const qrCanvas = document.createElement('canvas');
+      const payload = buildLabelQrPayload(item, qtySource);
+      try {
+        await QRCode.toCanvas(qrCanvas, payload, {
+          width: qrSize,
+          margin: 1,
+          errorCorrectionLevel: 'M',
+          color: { dark: '#000000', light: '#FFFFFF' },
+        });
+        ctx.imageSmoothingEnabled = false;
+        const drawX = xPx + Math.floor((wPx - qrCanvas.width) / 2);
+        const drawY = yPx + Math.floor((hPx - qrCanvas.height) / 2);
+        ctx.drawImage(qrCanvas, drawX, drawY);
+      } catch {
+        // ignore QR render errors
+      }
+      continue;
+    }
+
+    const rawText = resolveFieldText(el, item, qtySource);
+    if (!rawText) continue;
+
+    // 使用系统清晰的黑体/无衬线字体，热敏头在 203dpi/300dpi 下更锐利
+    const fontPx = Math.max(10, Math.round(el.fontSizeMm * pxPerMm * 1.05));
+    const fontWeight = el.bold ? '700' : '500';
+    ctx.font = `${fontWeight} ${fontPx}px "Noto Sans SC", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif`;
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#000000';
+
+    const text = fitEllipsis(ctx, rawText, wPx);
+    if (el.align === 'right') {
+      ctx.textAlign = 'right';
+      ctx.fillText(text, xPx + wPx, yPx);
+    } else if (el.align === 'center') {
+      ctx.textAlign = 'center';
+      ctx.fillText(text, xPx + wPx / 2, yPx);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillText(text, xPx, yPx);
+    }
+  }
+}
+
+export async function renderLabelBitmapData(
+  item: LabelDataItem,
+  template: LabelTemplate,
+  dpi: LabelDpi,
+  qtySource: QtySource,
+): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; dataUrl: string }> {
+  const canvas = document.createElement('canvas');
+  await renderLabelToCanvas(canvas, item, template, dpi, qtySource);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('无法创建标签画布上下文');
+  }
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return {
+    rgba: imgData.data,
+    width: canvas.width,
+    height: canvas.height,
+    dataUrl: canvas.toDataURL('image/png'),
+  };
+}

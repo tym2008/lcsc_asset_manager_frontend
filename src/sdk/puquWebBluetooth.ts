@@ -1,0 +1,497 @@
+// 普趣（PUQU / sdk_puquprint）Web Bluetooth 适配器
+// 协议依据：sdk_puquprint/MiniProgram/sdk-packaged/bluetooth-printer-sdk/dist/index.js
+
+const PUQU_SERVICE_UUIDS: BluetoothServiceUUID[] = [
+  0xffe0,
+  0xae30,
+  0x18f0,
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  0xae3a,
+  0xfe01,
+  0xff00,
+];
+
+const PUQU_FALLBACK_WRITE_UUIDS = ['ffe1', 'ae01'];
+const PUQU_FALLBACK_NOTIFY_UUIDS = ['ffe2', 'ae02'];
+const DEFAULT_CHUNK_SIZE = 180;
+
+export interface PuquDeviceDetails {
+  darkness: number; // 1..11 (UI 显示通常为 darkness + 4，即 5..15)
+  speed: number; // 1..5
+  paperType: number;
+  paperFeed: number;
+  close: number;
+  language: number;
+  sound: number;
+  batteryLevel: number;
+  warning: number;
+  point: 200 | 300;
+}
+
+export interface PuquPrinterState {
+  isConnectErr: boolean;
+  isLackOfPaper: boolean;
+  isBoxCoverOpened: boolean;
+  isAbnormalData: boolean;
+  isLowPower: boolean;
+  isPrinting: boolean;
+  isPrintError: boolean;
+  isCancelPrinting: boolean;
+  cacheSize: number;
+  warningCode: number;
+  processedPages: number;
+  isWaiting: boolean;
+  isNormalPrint: boolean;
+  isReady: boolean;
+}
+
+export function isWebBluetoothSupported(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.bluetooth?.requestDevice === 'function';
+}
+
+/** 按普趣 BLE 位图压缩协议编码（0x3c 行重复+零字节压缩） */
+export function compressBitmapForPuquBLE(
+  rgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+): Uint8Array {
+  const rows: Uint8Array[] = [];
+  for (let y = 0; y < height; y++) {
+    const row = new Uint8Array(width);
+    for (let x = 0; x < width; x++) {
+      const idx = 4 * (y * width + x);
+      const a = rgba[idx + 3];
+      if (a === 0) {
+        row[x] = 0;
+        continue;
+      }
+      const lum = (299 * rgba[idx] + 587 * rgba[idx + 1] + 114 * rgba[idx + 2] + 500) / 1000;
+      row[x] = lum < 200 ? 1 : 0;
+    }
+    rows.push(row);
+  }
+
+  const out: number[] = [];
+  let y = 0;
+  while (y < height) {
+    let repeat = 1;
+    const base = rows[y];
+    while (y + repeat < height) {
+      const next = rows[y + repeat];
+      let same = true;
+      for (let x = 0; x < base.length; x++) {
+        if (base[x] !== next[x]) {
+          same = false;
+          break;
+        }
+      }
+      if (!same) break;
+      repeat++;
+    }
+
+    // pack 8 bits per byte
+    const byteLen = Math.floor(base.length / 8) + (base.length % 8 === 0 ? 0 : 1);
+    const packed = new Uint8Array(byteLen);
+    let acc = 0;
+    let bit = 7;
+    let outIdx = 0;
+    for (let x = 0; x < base.length; x++) {
+      acc = (base[x] << bit) + acc;
+      bit--;
+      if (bit < 0 || x === base.length - 1) {
+        packed[outIdx++] = acc;
+        acc = 0;
+        bit = 7;
+      }
+    }
+
+    let leftZeros = 0;
+    let rightZeros = 0;
+    for (let i = 0; i < packed.length && packed[i] === 0; i++) leftZeros++;
+    for (let i = packed.length - 1; i >= leftZeros && packed[i] === 0; i--) rightZeros++;
+    if (leftZeros + rightZeros >= packed.length) {
+      leftZeros = 0;
+      rightZeros = packed.length;
+    }
+
+    out.push(60); // 0x3C
+    out.push(repeat & 0xff);
+    out.push((repeat >> 8) & 0xff);
+    out.push(leftZeros & 0xff);
+    out.push(rightZeros & 0xff);
+    for (let i = leftZeros; i < packed.length - rightZeros; i++) {
+      out.push(packed[i]);
+    }
+    y += repeat;
+  }
+
+  return new Uint8Array(out);
+}
+
+function padBitmapWidthTo8(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): { bitmap: Uint8ClampedArray; width: number; height: number } {
+  const w = Math.floor(width);
+  const h = Math.floor(height);
+  const padded = w % 8 === 0 ? w : w + (8 - (w % 8));
+  if (padded === w) {
+    return { bitmap: rgba, width: w, height: h };
+  }
+  const out = new Uint8ClampedArray(padded * h * 4);
+  out.fill(255);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const src = 4 * (y * w + x);
+      const dst = 4 * (y * padded + x);
+      out[dst] = rgba[src];
+      out[dst + 1] = rgba[src + 1];
+      out[dst + 2] = rgba[src + 2];
+      out[dst + 3] = rgba[src + 3];
+    }
+  }
+  return { bitmap: out, width: padded, height: h };
+}
+
+class PuquWebBluetoothClient {
+  private device: BluetoothDevice | null = null;
+  private writeChar: BluetoothRemoteGATTCharacteristic | null = null;
+  private notifyChar: BluetoothRemoteGATTCharacteristic | null = null;
+  private chunkSize = DEFAULT_CHUNK_SIZE;
+  private listeners = new Set<() => void>();
+
+  public isConnected = false;
+  public deviceName = '';
+  public deviceId = '';
+  public point: 200 | 300 = 200;
+  public details: PuquDeviceDetails | null = null;
+  public state: PuquPrinterState = {
+    isConnectErr: true,
+    isLackOfPaper: false,
+    isBoxCoverOpened: false,
+    isAbnormalData: false,
+    isLowPower: false,
+    isPrinting: false,
+    isPrintError: false,
+    isCancelPrinting: false,
+    cacheSize: 60,
+    warningCode: 0,
+    processedPages: 0,
+    isWaiting: false,
+    isNormalPrint: false,
+    isReady: false,
+  };
+
+  public subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit() {
+    this.listeners.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore listener error
+      }
+    });
+  }
+
+  public getStatusText(): string {
+    const s = this.state;
+    if (!this.isConnected || s.isConnectErr) return '未连接';
+    if (s.isLackOfPaper) return '缺纸，暂不可用';
+    if (s.isBoxCoverOpened) return '仓盖已打开';
+    if (s.isAbnormalData) return '打印数据异常';
+    if (s.isLowPower) return '电量过低';
+    if (s.isCancelPrinting) return '正在取消打印';
+    if (s.isPrintError) return s.isPrinting ? '打印已暂停' : '打印错误';
+    if (s.isWaiting) return '打印机忙碌中';
+    if (s.isPrinting) return '正在打印...';
+    if (s.isReady) return '已就绪';
+    return '连接正常';
+  }
+
+  public async connect(): Promise<void> {
+    if (!navigator.bluetooth?.requestDevice) {
+      throw new Error('当前浏览器不支持 Web Bluetooth（请使用桌面或 Android Chrome/Edge，且确保站点为 HTTPS）');
+    }
+
+    const device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: PUQU_SERVICE_UUIDS,
+    });
+
+    if (this.device && this.device.id !== device.id && this.device.gatt?.connected) {
+      this.device.gatt.disconnect();
+    }
+
+    this.device = device;
+    this.deviceId = device.id;
+    this.deviceName = device.name || '普趣蓝牙打印机';
+
+    device.addEventListener('gattserverdisconnected', () => {
+      this.isConnected = false;
+      this.writeChar = null;
+      this.notifyChar = null;
+      this.state = { ...this.state, isConnectErr: true, isReady: false, isNormalPrint: false };
+      this.emit();
+    });
+
+    const server = await device.gatt?.connect();
+    if (!server) {
+      throw new Error('无法建立蓝牙 GATT 连接');
+    }
+
+    const services = await server.getPrimaryServices();
+    if (!services.length) {
+      throw new Error('未发现可用的蓝牙打印机服务');
+    }
+
+    const findService =
+      services.find((srv) => {
+        const u = srv.uuid.toLowerCase();
+        return ['ffe0', 'ae30', '18f0', '49535343', 'ae3a', 'fe01', 'ff00'].some((p) => u.includes(p));
+      }) || services[0];
+
+    let chars = await findService.getCharacteristics();
+    let wChar =
+      chars.find((c) => PUQU_FALLBACK_WRITE_UUIDS.some((p) => c.uuid.toLowerCase().includes(p))) ||
+      chars.find((c) => c.properties.write || c.properties.writeWithoutResponse) ||
+      null;
+
+    if (!wChar) {
+      for (const srv of services) {
+        const list = await srv.getCharacteristics();
+        const candidate = list.find((c) => c.properties.write || c.properties.writeWithoutResponse);
+        if (candidate) {
+          chars = list;
+          wChar = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!wChar) {
+      throw new Error('未找到可写入的蓝牙打印特征值');
+    }
+
+    const nChar =
+      chars.find((c) => PUQU_FALLBACK_NOTIFY_UUIDS.some((p) => c.uuid.toLowerCase().includes(p))) ||
+      chars.find((c) => c.properties.notify || c.properties.indicate) ||
+      null;
+
+    this.writeChar = wChar;
+    this.notifyChar = nChar;
+    this.isConnected = true;
+    this.chunkSize = DEFAULT_CHUNK_SIZE;
+    this.state = { ...this.state, isConnectErr: false, isNormalPrint: true, isReady: true };
+
+    if (nChar) {
+      try {
+        await nChar.startNotifications();
+        nChar.addEventListener('characteristicvaluechanged', (ev: Event) => {
+          const target = ev.target as BluetoothRemoteGATTCharacteristic;
+          if (target.value) {
+            this.handlePacket(new Uint8Array(target.value.buffer));
+          }
+        });
+      } catch {
+        // 某些浏览器/设备不支持 notify 时降级继续写入
+      }
+    }
+
+    this.emit();
+    await this.readDeviceDetails().catch(() => {});
+    await this.readDeviceState().catch(() => {});
+  }
+
+  public disconnect(): void {
+    if (this.device?.gatt?.connected) {
+      this.device.gatt.disconnect();
+    }
+    this.isConnected = false;
+    this.writeChar = null;
+    this.notifyChar = null;
+    this.state = { ...this.state, isConnectErr: true, isReady: false, isNormalPrint: false };
+    this.emit();
+  }
+
+  private handlePacket(buf: Uint8Array): void {
+    if (buf.length < 8 || buf[0] !== 58) return;
+    const type = buf[7];
+    if (type === 10) {
+      const flags = buf[1] & 0xff;
+      const cacheSize = buf[4] & 0xff;
+      const warningCode = (buf[6] >> 4) & 15;
+      const isLackOfPaper = !!(flags & 128);
+      const isBoxCoverOpened = !!(flags & 64);
+      const isAbnormalData = !!(flags & 32);
+      const isLowPower = !!(flags & 16);
+      const isPrinting = !!(flags & 8);
+      const isPrintError = !!(flags & 4);
+      const isCancelPrinting = !!(flags & 2);
+      const isWaiting = cacheSize <= 20;
+      const isNormalPrint = !(
+        isCancelPrinting ||
+        isLackOfPaper ||
+        isBoxCoverOpened ||
+        isAbnormalData ||
+        isLowPower ||
+        isPrintError
+      );
+      this.state = {
+        isConnectErr: false,
+        isLackOfPaper,
+        isBoxCoverOpened,
+        isAbnormalData,
+        isLowPower,
+        isPrinting,
+        isPrintError,
+        isCancelPrinting,
+        cacheSize,
+        warningCode,
+        processedPages: isNormalPrint && !isPrinting && !isWaiting ? 0 : buf[3] & 0xff,
+        isWaiting,
+        isNormalPrint,
+        isReady: isNormalPrint && !isPrinting && !isWaiting,
+      };
+      this.emit();
+    } else if (type === 90 || (buf.length > 15 && buf[15] === 90)) {
+      const point: 200 | 300 = (buf[7] & 15) === 2 ? 300 : 200;
+      this.point = point;
+      this.details = {
+        darkness: 1 + ((buf[3] >> 4) & 15),
+        speed: 1 + (buf[3] & 15),
+        paperType: 1 + ((buf[4] >> 4) & 15),
+        paperFeed: 1 + (buf[4] & 15),
+        close: 1 + ((buf[5] >> 4) & 15),
+        language: 1 + (buf[5] & 15),
+        sound: 1 + ((buf[6] >> 4) & 15),
+        batteryLevel: buf[6] & 15,
+        warning: (buf[7] >> 4) & 15,
+        point,
+      };
+      this.emit();
+    }
+  }
+
+  private async delay(ms: number): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private async writeChunk(chunk: Uint8Array): Promise<void> {
+    if (!this.writeChar) throw new Error('普趣蓝牙打印机未连接');
+    const buf = chunk.slice().buffer;
+    if (this.writeChar.properties.writeWithoutResponse && typeof this.writeChar.writeValueWithoutResponse === 'function') {
+      await this.writeChar.writeValueWithoutResponse(buf);
+    } else {
+      await this.writeChar.writeValueWithResponse(buf);
+    }
+  }
+
+  private async writePacket(data: number[] | Uint8Array): Promise<void> {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    for (let offset = 0; offset < bytes.length; offset += this.chunkSize) {
+      const slice = bytes.slice(offset, offset + this.chunkSize);
+      try {
+        await this.writeChunk(slice);
+      } catch (err) {
+        if (this.chunkSize > 20) {
+          // MTU 较小的设备回退到 20 字节分包
+          this.chunkSize = 20;
+          for (let sub = offset; sub < Math.min(offset + DEFAULT_CHUNK_SIZE, bytes.length); sub += 20) {
+            await this.writeChunk(bytes.slice(sub, sub + 20));
+            await this.delay(12);
+          }
+          offset += DEFAULT_CHUNK_SIZE - this.chunkSize;
+          continue;
+        }
+        throw err;
+      }
+      await this.delay(10);
+    }
+  }
+
+  public async readDeviceDetails(): Promise<void> {
+    await this.writePacket([58, 90, 0, 0, 0, 0, 0, 90]);
+  }
+
+  public async readDeviceState(): Promise<void> {
+    await this.writePacket([58, 90, 0, 0, 0, 0, 0, 10]);
+  }
+
+  public async setDeviceDetails(darkness: number, speed: number, paperType?: number): Promise<void> {
+    const d = Math.max(1, Math.min(11, Math.round(darkness)));
+    const s = Math.max(1, Math.min(5, Math.round(speed)));
+    const cur = this.details || {
+      darkness: d,
+      speed: s,
+      paperType: paperType ?? 1,
+      paperFeed: 1,
+      close: 1,
+      language: 1,
+      sound: 1,
+      batteryLevel: 10,
+      warning: 0,
+      point: this.point,
+    };
+    const pt = paperType ?? cur.paperType;
+    const cmd = [
+      58,
+      90,
+      ((d & 15) << 4) | (s & 15),
+      ((pt & 15) << 4) | (cur.paperFeed & 15),
+      ((cur.close & 15) << 4) | (cur.language & 15),
+      (cur.sound & 15) << 4,
+      0,
+      218,
+    ];
+    await this.writePacket(cmd);
+    this.details = { ...cur, darkness: d, speed: s, paperType: pt };
+  }
+
+  private async waitReady(timeoutMs = 8000): Promise<void> {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (!this.state.isNormalPrint) {
+        throw new Error(`打印机状态异常：${this.getStatusText()}`);
+      }
+      if (!this.state.isWaiting) return;
+      await this.delay(30);
+    }
+    throw new Error('等待打印机缓冲区就绪超时');
+  }
+
+  public async printBitmap(rgba: Uint8ClampedArray, width: number, height: number, dpi: 200 | 300): Promise<void> {
+    if (!this.isConnected || !this.writeChar) {
+      throw new Error('请先连接普趣蓝牙打印机');
+    }
+
+    await this.readDeviceState().catch(() => {});
+    await this.waitReady();
+
+    const padded = padBitmapWidthTo8(rgba, width, height);
+    const compressed = compressBitmapForPuquBLE(padded.bitmap, padded.width, padded.height);
+    const pxPerMm = dpi === 300 ? 12 : 8;
+    const cmdFlag = dpi === 300 ? 6 : 5;
+
+    const header = [
+      58,
+      Math.floor(padded.width / pxPerMm),
+      padded.height & 0xff,
+      (padded.height >> 8) & 0xff,
+      compressed.length & 0xff,
+      (compressed.length >> 8) & 0xff,
+      (compressed.length >> 16) & 0xff,
+      cmdFlag,
+    ];
+
+    await this.writePacket(header);
+    await this.delay(5);
+    await this.writePacket(compressed);
+  }
+}
+
+export const puquBleClient = new PuquWebBluetoothClient();

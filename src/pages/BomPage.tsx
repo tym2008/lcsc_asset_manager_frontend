@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Layers, Link2, Play, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, Layers, Link2, Play, Plus, Printer, Trash2, Upload } from 'lucide-react';
 import { apiDownload, apiGet, apiPost, apiUpload } from '../api/client';
 import { BomBindPartModal, type BomBindTargetItem } from '../components/BomBindPartModal';
+import { LabelPrintModal } from '../components/LabelPrintModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import type { LabelDataItem } from '../sdk/labelTemplates';
+import { formatPartCode } from '../utils/scanDecoder';
 
 interface BomOverview {
   selId: number;
@@ -48,6 +51,14 @@ export const BomPage: React.FC = () => {
 
   // Manual bind modal
   const [bindTarget, setBindTarget] = useState<BomBindTargetItem | null>(null);
+
+  // Label Print Modal (for BOM pre-checkout print + standalone print)
+  const [printModal, setPrintModal] = useState<{
+    open: boolean;
+    mode: 'checkout' | 'print';
+    title: string;
+    items: LabelDataItem[];
+  }>({ open: false, mode: 'print', title: '', items: [] });
 
   const load = useCallback(async (pid = projectId, ver = versionId, flt = filter) => {
     setLoading(true);
@@ -155,21 +166,85 @@ export const BomPage: React.FC = () => {
     }
   };
 
+  const buildBomLabelItems = (rows: Array<Record<string, unknown>>, mult = 1): LabelDataItem[] => {
+    return rows
+      .filter((it) => {
+        const partObj = (it.part && typeof it.part === 'object' ? it.part : null) as Record<string, unknown> | null;
+        return Number(partObj?.id || 0) > 0 && String(it.status || '') !== 'unbound';
+      })
+      .map((it) => {
+        const partObj = (it.part && typeof it.part === 'object' ? it.part : {}) as Record<string, unknown>;
+        const partId = Number(partObj.id || 0);
+        const internalId = Number(partObj.internal_id || 0);
+        const bomQty = Math.max(1, Number(it.qty || 1));
+        return {
+          id: partId,
+          internalId,
+          partCode: internalId > 0 ? formatPartCode(internalId) : undefined,
+          model: String(partObj.model || it.model || ''),
+          productName: String(partObj.product_name || partObj.model || it.model || ''),
+          partNo: String(partObj.platform_part_no || it.platform_part_no || ''),
+          category: String(partObj.product_type || ''),
+          packageName: String(partObj.package || ''),
+          brand: String(partObj.brand || ''),
+          qty: bomQty * mult,
+          stock: Number(partObj.stock ?? it.stock ?? 0),
+          location: String(partObj.location || ''),
+          remark: String(it.reference || it.remark || ''),
+          mode: 'bom' as const,
+          copies: 1,
+        };
+      });
+  };
+
+  const executeBomCheckout = async () => {
+    if (!projectId) return;
+    await apiPost('bom.checkout', {
+      project_id: projectId,
+      version_id: versionId,
+      copies: Number(copies) || 1,
+      checkout_mode: checkoutMode,
+    });
+    toast('BOM 整单出库成功', 'success');
+    setPrintModal({ open: false, mode: 'print', title: '', items: [] });
+    load(projectId, versionId, filter);
+  };
+
   const handleCheckout = async () => {
     if (!projectId) return;
-    if (!(await confirm({ title: '整单出库', message: `确认按 ${copies} 套数量扣减库存？`, okText: '确认出库', danger: true }))) return;
-    try {
-      await apiPost('bom.checkout', {
-        project_id: projectId,
-        version_id: versionId,
-        copies: Number(copies) || 1,
-        checkout_mode: checkoutMode,
-      });
-      toast('BOM 整单出库成功', 'success');
-      load(projectId, versionId, filter);
-    } catch (e) {
-      toast((e as Error).message, 'error');
+    const mult = Math.max(1, Number(copies) || 1);
+    const labelItems = buildBomLabelItems(data?.selItems || [], mult);
+    if (labelItems.length === 0) {
+      // 无可打印的已匹配物料时，直接走原确认提示与后端校验提示
+      if (!(await confirm({ title: '整单出库', message: `确认按 ${mult} 套数量扣减库存？`, okText: '确认出库', danger: true }))) return;
+      try {
+        await executeBomCheckout();
+      } catch (e) {
+        toast((e as Error).message, 'error');
+      }
+      return;
     }
+    setPrintModal({
+      open: true,
+      mode: 'checkout',
+      title: `BOM 整单出库 (${mult} 套) · 标签打印与出库确认`,
+      items: labelItems,
+    });
+  };
+
+  const handleOpenBomPrintAll = () => {
+    const mult = Math.max(1, Number(copies) || 1);
+    const labelItems = buildBomLabelItems(data?.selItems || [], mult);
+    if (labelItems.length === 0) {
+      toast('当前视图没有已匹配的库存物料可供打印，请先绑定物料', 'warning');
+      return;
+    }
+    setPrintModal({
+      open: true,
+      mode: 'print',
+      title: `BOM 物料标签打印 (${labelItems.length} 项)`,
+      items: labelItems,
+    });
   };
 
   return (
@@ -250,6 +325,12 @@ export const BomPage: React.FC = () => {
                       </label>
                     </>
                   )}
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={handleOpenBomPrintAll}
+                  >
+                    <Printer size={13} /> 打印标签
+                  </button>
                   <button
                     className="btn btn-ghost btn-sm"
                     onClick={() => apiDownload('bom.shortage_csv', { params: { project_id: projectId, version_id: versionId, quantity: copies }, fallbackFilename: `shortage_${projectId}.csv` }).catch((e) => toast((e as Error).message, 'error'))}
@@ -381,6 +462,29 @@ export const BomPage: React.FC = () => {
                             <td>
                               {!data.bomReadonly && (
                                 <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+                                  {matchedPartId > 0 && st !== 'unbound' && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      style={{ padding: '4px 7px' }}
+                                      onClick={() => {
+                                        const mult = Math.max(1, Number(copies) || 1);
+                                        const items = buildBomLabelItems([it], mult);
+                                        if (items.length > 0) {
+                                          setPrintModal({
+                                            open: true,
+                                            mode: 'print',
+                                            title: `打印 BOM 标签 · ${items[0].model}`,
+                                            items,
+                                          });
+                                        }
+                                      }}
+                                      title="打印该物料标签"
+                                      aria-label="打印该物料标签"
+                                    >
+                                      <Printer size={13} />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     className={`btn btn-sm ${needManualBind ? 'btn-primary' : 'btn-ghost'}`}
@@ -475,6 +579,16 @@ export const BomPage: React.FC = () => {
         item={bindTarget}
         onClose={() => setBindTarget(null)}
         onSuccess={() => load(projectId, versionId, filter)}
+      />
+
+      {/* BOM Label Print & Pre-Checkout Modal */}
+      <LabelPrintModal
+        open={printModal.open}
+        mode={printModal.mode}
+        title={printModal.title}
+        items={printModal.items}
+        onClose={() => setPrintModal({ open: false, mode: 'print', title: '', items: [] })}
+        onConfirmCheckout={printModal.mode === 'checkout' ? executeBomCheckout : undefined}
       />
     </div>
   );

@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Printer,
   QrCode,
   Settings,
   Sun,
@@ -62,6 +63,7 @@ export const StudioLayout: React.FC<{ children: React.ReactNode }> = ({ children
           { key: 'parts', label: '当前库存', path: '/parts', icon: <Box size={16} />, show: hasFeature('parts') },
           { key: 'scan', label: '出入库管理', path: '/scan', icon: <QrCode size={16} />, show: hasFeature('scan') && hasPerm('can_scan') },
           { key: 'bom', label: 'BOM 匹配', path: '/bom', icon: <Layers size={16} />, show: hasFeature('bom_basic') },
+          { key: 'print', label: '标签打印', path: '/print', icon: <Printer size={16} />, show: hasFeature('print_label') && hasPerm('can_print') },
         ],
       },
     ];
