@@ -1,5 +1,4 @@
-import QRCode from 'qrcode';
-import { getDotsPerMm } from './labelRenderer';
+import { drawSharpQrOnCanvas, getDotsPerMm } from './labelRenderer';
 import type { LabelDpi } from './labelTemplates';
 import {
   buildReceiptQrPayload,
@@ -230,7 +229,7 @@ function planReceiptDrawOps(
   // 6. QR Code
   if (template.showQr) {
     pushDivider(3, 6);
-    const qrSizePx = Math.min(innerWidthPx, Math.round((template.qrSizeMm || 18) * pxPerMm));
+    const qrSizePx = Math.min(innerWidthPx, Math.round((template.qrSizeMm || 32) * pxPerMm));
     const qrXPx = Math.round((widthPx - qrSizePx) / 2);
     ops.push({
       type: 'qr',
@@ -318,14 +317,7 @@ export async function renderReceiptToCanvas(
       ctx.restore();
     } else if (op.type === 'qr') {
       try {
-        const qrCanvas = document.createElement('canvas');
-        await QRCode.toCanvas(qrCanvas, op.payload, {
-          width: op.sizePx,
-          margin: 1,
-          errorCorrectionLevel: 'M',
-          color: { dark: '#000000', light: '#FFFFFF' },
-        });
-        ctx.drawImage(qrCanvas, op.xPx, op.yPx, op.sizePx, op.sizePx);
+        drawSharpQrOnCanvas(ctx, op.payload, op.xPx, op.yPx, op.sizePx, op.sizePx);
       } catch {
         // ignore QR failure
       }

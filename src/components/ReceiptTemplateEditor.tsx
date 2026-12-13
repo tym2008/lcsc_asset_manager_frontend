@@ -252,12 +252,12 @@ export const ReceiptTemplateEditor: React.FC<ReceiptTemplateEditorProps> = ({
             <input
               className="input input-sm mono"
               type="number"
-              min={10}
-              max={40}
+              min={12}
+              max={60}
               step={1}
               disabled={!activeTemplate.showQr}
               value={activeTemplate.qrSizeMm}
-              onChange={(e) => updateActiveTemplate({ qrSizeMm: Math.max(10, Math.min(40, Number(e.target.value) || 18)) })}
+              onChange={(e) => updateActiveTemplate({ qrSizeMm: Math.max(12, Math.min(60, Number(e.target.value) || 30)) })}
             />
           </div>
         </div>

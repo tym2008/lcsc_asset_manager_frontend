@@ -35,6 +35,7 @@ export interface ReceiptItemFieldsConfig {
 export interface ReceiptTemplate {
   id: string;
   name: string;
+  layoutVersion?: number;
   widthMm: number; // 默认 50mm，长度不限制（由内容自适应）
   marginXMm: number;
   paddingTopMm: number;
@@ -104,11 +105,14 @@ const DEFAULT_ITEM_FIELDS: ReceiptItemFieldsConfig = {
   remark: true,
 };
 
+export const CURRENT_RECEIPT_LAYOUT_VERSION = 2;
+
 export function createBuiltinReceiptTemplates(): ReceiptTemplate[] {
   return [
     {
       id: 'rcpt_50_std',
       name: '50mm 标准出库小票（默认）',
+      layoutVersion: CURRENT_RECEIPT_LAYOUT_VERSION,
       widthMm: 50,
       marginXMm: 1.5,
       paddingTopMm: 2,
@@ -124,12 +128,13 @@ export function createBuiltinReceiptTemplates(): ReceiptTemplate[] {
       showRemark: true,
       showSummary: true,
       showQr: true,
-      qrSizeMm: 18,
+      qrSizeMm: 32,
       itemFields: { ...DEFAULT_ITEM_FIELDS },
     },
     {
       id: 'rcpt_50_compact',
       name: '50mm 紧凑出库小票',
+      layoutVersion: CURRENT_RECEIPT_LAYOUT_VERSION,
       widthMm: 50,
       marginXMm: 1.0,
       paddingTopMm: 1.5,
@@ -145,7 +150,7 @@ export function createBuiltinReceiptTemplates(): ReceiptTemplate[] {
       showRemark: false,
       showSummary: true,
       showQr: true,
-      qrSizeMm: 15,
+      qrSizeMm: 28,
       itemFields: {
         ...DEFAULT_ITEM_FIELDS,
         stockAfter: false,
@@ -154,6 +159,7 @@ export function createBuiltinReceiptTemplates(): ReceiptTemplate[] {
     {
       id: 'rcpt_58_wide',
       name: '58mm 宽幅出库小票',
+      layoutVersion: CURRENT_RECEIPT_LAYOUT_VERSION,
       widthMm: 58,
       marginXMm: 2.0,
       paddingTopMm: 2.5,
@@ -169,7 +175,7 @@ export function createBuiltinReceiptTemplates(): ReceiptTemplate[] {
       showRemark: true,
       showSummary: true,
       showQr: true,
-      qrSizeMm: 20,
+      qrSizeMm: 36,
       itemFields: { ...DEFAULT_ITEM_FIELDS },
     },
   ];
@@ -177,6 +183,7 @@ export function createBuiltinReceiptTemplates(): ReceiptTemplate[] {
 
 export function mergeWithBuiltinReceiptTemplates(saved: ReceiptTemplate[] | null | undefined): ReceiptTemplate[] {
   const builtins = createBuiltinReceiptTemplates();
+  const builtinIds = new Set(builtins.map((b) => b.id));
   if (!Array.isArray(saved) || saved.length === 0) {
     return builtins;
   }
@@ -184,6 +191,9 @@ export function mergeWithBuiltinReceiptTemplates(saved: ReceiptTemplate[] | null
   builtins.forEach((b) => byId.set(b.id, b));
   saved.forEach((t) => {
     if (!t || !t.id) return;
+    if (builtinIds.has(t.id) && Number(t.layoutVersion || 1) < CURRENT_RECEIPT_LAYOUT_VERSION) {
+      return;
+    }
     const base = byId.get(t.id) || builtins[0];
     byId.set(t.id, {
       ...base,
@@ -200,18 +210,12 @@ export function mergeWithBuiltinReceiptTemplates(saved: ReceiptTemplate[] | null
 export function buildReceiptQrPayload(order: ReceiptOrderData): string {
   const totalQty = order.items.reduce((s, it) => s + Math.max(0, Number(it.qty || 0)), 0);
   return JSON.stringify({
-    t: 'OUT_RECEIPT',
+    t: 'OUT',
     no: order.orderNo,
-    src: order.sourceLabel,
     ts: order.createdTime,
-    op: order.operator || '',
     n: order.items.length,
     q: totalQty,
-    items: order.items.slice(0, 8).map((it) => ({
-      m: it.model,
-      c: it.partNo || '',
-      q: it.qty,
-    })),
+    items: order.items.slice(0, 4).map((it) => `${it.partNo || it.model}:${it.qty}`),
   });
 }
 

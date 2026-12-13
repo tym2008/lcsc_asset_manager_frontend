@@ -12,6 +12,47 @@ export function getDotsPerMm(dpi: LabelDpi): number {
   return dpi >= 300 ? 12 : 8;
 }
 
+/**
+ * 整数倍像素点阵绘制二维码（禁用抗锯齿缩放，保证 203/300 DPI 热敏头清晰锐利可扫描）
+ */
+export function drawSharpQrOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  payload: string,
+  xPx: number,
+  yPx: number,
+  boxWidthPx: number,
+  boxHeightPx: number,
+): void {
+  const qr = QRCode.create(payload, { errorCorrectionLevel: 'L' });
+  const moduleCount = qr.modules.size;
+  const quiet = 2;
+  const totalModules = moduleCount + quiet * 2;
+  const boxSize = Math.max(24, Math.min(boxWidthPx, boxHeightPx));
+  const modulePx = Math.max(1, Math.floor(boxSize / totalModules));
+  const drawSize = modulePx * totalModules;
+  const startX = xPx + Math.floor((boxWidthPx - drawSize) / 2);
+  const startY = yPx + Math.floor((boxHeightPx - drawSize) / 2);
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(startX, startY, drawSize, drawSize);
+  ctx.fillStyle = '#000000';
+  for (let r = 0; r < moduleCount; r++) {
+    for (let c = 0; c < moduleCount; c++) {
+      if (qr.modules.get(r, c)) {
+        ctx.fillRect(
+          startX + (c + quiet) * modulePx,
+          startY + (r + quiet) * modulePx,
+          modulePx,
+          modulePx,
+        );
+      }
+    }
+  }
+  ctx.restore();
+}
+
 function fitEllipsis(ctx: CanvasRenderingContext2D, text: string, maxWidthPx: number): string {
   if (maxWidthPx <= 4 || ctx.measureText(text).width <= maxWidthPx) return text;
   let end = text.length;
