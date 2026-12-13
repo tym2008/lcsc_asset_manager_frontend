@@ -19,6 +19,7 @@ import { MigrationPage } from './pages/MigrationPage';
 import { PartsPage } from './pages/PartsPage';
 import { PendingPage } from './pages/PendingPage';
 import { PrintPage } from './pages/PrintPage';
+import { ReceiptPage } from './pages/ReceiptPage';
 import { ScanPage } from './pages/ScanPage';
 
 const AppRoutes: React.FC = () => {
@@ -87,6 +88,7 @@ const AppRoutes: React.FC = () => {
         <Route path="/data-health" element={<DataHealthPage />} />
         <Route path="/pending" element={<PendingPage />} />
         <Route path="/print" element={<PrintPage />} />
+        <Route path="/receipt" element={<ReceiptPage />} />
         <Route path="/admin" element={<AdminPage />} />
         <Route path="/migration" element={<MigrationPage />} />
         <Route path="/change-password" element={<ChangePasswordPage />} />

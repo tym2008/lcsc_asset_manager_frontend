@@ -14,6 +14,7 @@ import {
   Moon,
   Printer,
   QrCode,
+  ReceiptText,
   Settings,
   Sun,
   X,
@@ -64,6 +65,7 @@ export const StudioLayout: React.FC<{ children: React.ReactNode }> = ({ children
           { key: 'scan', label: '出入库管理', path: '/scan', icon: <QrCode size={16} />, show: hasFeature('scan') && hasPerm('can_scan') },
           { key: 'bom', label: 'BOM 匹配', path: '/bom', icon: <Layers size={16} />, show: hasFeature('bom_basic') },
           { key: 'print', label: '标签打印', path: '/print', icon: <Printer size={16} />, show: hasFeature('print_label') && hasPerm('can_print') },
+          { key: 'receipt', label: '小票打印', path: '/receipt', icon: <ReceiptText size={16} />, show: hasFeature('print_label') && hasPerm('can_print') },
         ],
       },
     ];
@@ -90,6 +92,7 @@ export const StudioLayout: React.FC<{ children: React.ReactNode }> = ({ children
       { key: 'home', label: '工作台', path: '/', icon: <Home size={16} />, show: true },
       { key: 'pw', label: '修改密码', path: '/change-password', icon: <KeyRound size={16} />, show: true },
       { key: 'print', label: '标签打印', path: '/print', icon: <QrCode size={16} />, show: true },
+      { key: 'receipt', label: '小票打印', path: '/receipt', icon: <ReceiptText size={16} />, show: true },
     ];
     navGroups.forEach((g) => flat.push(...g.items));
     return flat;

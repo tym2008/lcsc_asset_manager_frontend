@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowDownLeft, ArrowUpRight, CloudDownload, Copy, Download, Edit2, Eye, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CloudDownload, Copy, Download, Edit2, Eye, Plus, Printer, ReceiptText, Search, Trash2 } from 'lucide-react';
 import { apiDownload, apiGet, apiPost, apiThumbUrl } from '../api/client';
 import { LabelPrintModal } from '../components/LabelPrintModal';
 import { PartDetailDrawer } from '../components/PartDetailDrawer';
+import { ReceiptPrintModal } from '../components/ReceiptPrintModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import type { LabelDataItem } from '../sdk/labelTemplates';
+import type { ReceiptOrderData } from '../sdk/receiptTemplates';
 import { formatPartCode } from '../utils/scanDecoder';
 
 interface PartRow {
@@ -97,6 +99,13 @@ export const PartsPage: React.FC = () => {
     items: LabelDataItem[];
     payload: Record<string, string | number> | null;
   }>({ open: false, items: [], payload: null });
+
+  // Pre-checkout Receipt Print Modal for manual_out
+  const [manualOutReceipt, setManualOutReceipt] = useState<{
+    open: boolean;
+    order: ReceiptOrderData | null;
+    payload: Record<string, string | number> | null;
+  }>({ open: false, order: null, payload: null });
 
   const loadBootstrap = useCallback(async () => {
     try {
@@ -339,6 +348,56 @@ export const PartsPage: React.FC = () => {
     await apiPost('stock.change', manualOutPrint.payload);
     toast('手动出库成功', 'success');
     setManualOutPrint({ open: false, items: [], payload: null });
+    loadList();
+  };
+
+  const openManualOutReceiptModal = () => {
+    if (!stockModal.part) return;
+    const part = stockModal.part;
+    const outQty = Number(stockModal.qty || 0);
+    if (outQty <= 0) {
+      toast('出库数量必须大于 0', 'warning');
+      return;
+    }
+    const payload = {
+      id: part.id,
+      part_id: part.id,
+      change_type: stockModal.type,
+      qty: stockModal.qty,
+      unit_cost: stockModal.unit_cost || '0',
+      is_sample: stockModal.is_sample ? '1' : '0',
+      remark: stockModal.remark,
+    };
+    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const order: ReceiptOrderData = {
+      orderNo: `MAN-${nowStr.replace(/[-: ]/g, '').slice(0, 14)}`,
+      sourceLabel: '手动出库',
+      createdTime: nowStr,
+      remark: stockModal.remark || '',
+      items: [
+        {
+          partId: part.id,
+          model: part.model,
+          productName: part.product_name || part.model,
+          partNo: part.platform_part_no || part.customer_part_no || '',
+          packageName: part.package || '',
+          brand: part.brand || '',
+          location: part.location || '',
+          qty: outQty,
+          stockAfter: Math.max(0, Number(part.stock || 0) - outQty),
+          remark: stockModal.remark || '',
+        },
+      ],
+    };
+    setStockModal({ ...stockModal, open: false });
+    setManualOutReceipt({ open: true, order, payload });
+  };
+
+  const confirmManualOutReceiptCheckout = async () => {
+    if (!manualOutReceipt.payload) return;
+    await apiPost('stock.change', manualOutReceipt.payload);
+    toast('手动出库成功', 'success');
+    setManualOutReceipt({ open: false, order: null, payload: null });
     loadList();
   };
 
@@ -727,6 +786,11 @@ export const PartsPage: React.FC = () => {
               </div>
               <div className="modal-foot">
                 <button type="button" className="btn btn-ghost" onClick={() => setStockModal({ ...stockModal, open: false })}>取消</button>
+                {stockModal.type === 'manual_out' && (
+                  <button type="button" className="btn btn-ghost" onClick={openManualOutReceiptModal}>
+                    <ReceiptText size={14} /> 出库并打小票
+                  </button>
+                )}
                 <button type="submit" className="btn btn-primary">确认提交</button>
               </div>
             </form>
@@ -772,6 +836,16 @@ export const PartsPage: React.FC = () => {
         items={manualOutPrint.items}
         onClose={() => setManualOutPrint({ open: false, items: [], payload: null })}
         onConfirmCheckout={confirmManualOutCheckout}
+      />
+
+      {/* Manual Stock-Out Receipt Print & Confirm Modal */}
+      <ReceiptPrintModal
+        open={manualOutReceipt.open}
+        mode="checkout"
+        title="手动出库 · 小票打印与出库确认"
+        order={manualOutReceipt.order}
+        onClose={() => setManualOutReceipt({ open: false, order: null, payload: null })}
+        onConfirmCheckout={confirmManualOutReceiptCheckout}
       />
     </div>
   );

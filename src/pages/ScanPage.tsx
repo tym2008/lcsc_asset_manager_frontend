@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   CloudDownload,
   PackagePlus,
+  ReceiptText,
   RotateCcw,
   ScanLine,
   Search,
@@ -10,8 +11,10 @@ import {
 } from 'lucide-react';
 import { apiGet, apiPost } from '../api/client';
 import { QrCameraScanner } from '../components/QrCameraScanner';
+import { ReceiptPrintModal } from '../components/ReceiptPrintModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import type { ReceiptOrderData } from '../sdk/receiptTemplates';
 import { decodeScanText, type DecodedScan, type QrAliasMap } from '../utils/scanDecoder';
 
 interface PlatformOption {
@@ -171,6 +174,7 @@ export const ScanPage: React.FC = () => {
   const [pickedExisting, setPickedExisting] = useState<Record<string, unknown> | null>(null);
   const [existingQty, setExistingQty] = useState('1');
   const [existingRemark, setExistingRemark] = useState('');
+  const [scanReceiptOrder, setScanReceiptOrder] = useState<ReceiptOrderData | null>(null);
 
   const rawInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -872,13 +876,52 @@ export const ScanPage: React.FC = () => {
                           {chg >= 0 ? `+${chg}` : chg}
                         </td>
                         <td>
-                          {Number(s.undone || 0) === 0 ? (
-                            <button className="btn btn-ghost btn-sm" onClick={() => handleUndo(Number(s.id))}>
-                              <RotateCcw size={12} /> 撤销
-                            </button>
-                          ) : (
-                            <span className="badge badge-gray">已撤销</span>
-                          )}
+                          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                            {chg < 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                title="打印出库小票"
+                                onClick={() =>
+                                  setScanReceiptOrder({
+                                    orderNo: `SCAN-${String(s.id || idx).padStart(6, '0')}`,
+                                    sourceLabel: '扫码出库',
+                                    createdTime: String(s.created_at || s.create_time || ''),
+                                    remark: String(s.remark || ''),
+                                    items: [
+                                      {
+                                        logId: Number(s.id || 0),
+                                        partId: Number(s.part_id || 0),
+                                        model: String(s.model || s.platform_part_no || '-'),
+                                        productName: String(s.product_name || s.model || ''),
+                                        partNo: String(s.platform_part_no || ''),
+                                        packageName: String(s.package || ''),
+                                        brand: String(s.brand || ''),
+                                        location: String(s.location || ''),
+                                        qty: Math.abs(chg),
+                                        stockAfter:
+                                          typeof s.qty_after === 'number'
+                                            ? Number(s.qty_after)
+                                            : typeof s.current_stock === 'number'
+                                              ? Number(s.current_stock)
+                                              : undefined,
+                                        remark: String(s.remark || ''),
+                                      },
+                                    ],
+                                  })
+                                }
+                              >
+                                <ReceiptText size={12} /> 小票
+                              </button>
+                            )}
+                            {Number(s.undone || 0) === 0 ? (
+                              <button className="btn btn-ghost btn-sm" onClick={() => handleUndo(Number(s.id))}>
+                                <RotateCcw size={12} /> 撤销
+                              </button>
+                            ) : (
+                              <span className="badge badge-gray">已撤销</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1263,6 +1306,13 @@ export const ScanPage: React.FC = () => {
           </div>
         </div>
       )}
+      <ReceiptPrintModal
+        open={Boolean(scanReceiptOrder)}
+        mode="print"
+        title="扫码出库 · 补打小票"
+        order={scanReceiptOrder}
+        onClose={() => setScanReceiptOrder(null)}
+      />
     </div>
   );
 };

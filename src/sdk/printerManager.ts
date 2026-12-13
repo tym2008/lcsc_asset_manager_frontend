@@ -17,7 +17,7 @@ export interface DtpWebPrinterOption {
   type?: number;
 }
 
-function getDtpInstance(): DTPWeb {
+export function getDtpInstance(): DTPWeb {
   const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
   return DTPWeb.getInstance({
     https: isHttps,
@@ -86,7 +86,7 @@ export async function detectDtpWebPrinters(): Promise<{
   });
 }
 
-function openDtpPrinterAsync(api: DTPWeb, opt: DtpWebPrinterOption | string): Promise<boolean> {
+export function openDtpPrinterAsync(api: DTPWeb, opt: DtpWebPrinterOption | string): Promise<boolean> {
   return new Promise((resolve) => {
     const target = typeof opt === 'string' ? { name: opt } : opt;
     let done = false;
@@ -111,7 +111,7 @@ function openDtpPrinterAsync(api: DTPWeb, opt: DtpWebPrinterOption | string): Pr
   });
 }
 
-function commitDtpJobAsync(api: DTPWeb): Promise<void> {
+export function commitDtpJobAsync(api: DTPWeb): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => resolve(), 8000);
     try {

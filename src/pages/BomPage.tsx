@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Layers, Link2, Play, Plus, Printer, Trash2, Upload } from 'lucide-react';
+import { Download, Layers, Link2, Play, Plus, Printer, ReceiptText, Trash2, Upload } from 'lucide-react';
 import { apiDownload, apiGet, apiPost, apiUpload } from '../api/client';
 import { BomBindPartModal, type BomBindTargetItem } from '../components/BomBindPartModal';
 import { LabelPrintModal } from '../components/LabelPrintModal';
+import { ReceiptPrintModal } from '../components/ReceiptPrintModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import type { LabelDataItem } from '../sdk/labelTemplates';
+import type { ReceiptOrderData } from '../sdk/receiptTemplates';
 import { formatPartCode } from '../utils/scanDecoder';
 
 interface BomOverview {
@@ -59,6 +61,14 @@ export const BomPage: React.FC = () => {
     title: string;
     items: LabelDataItem[];
   }>({ open: false, mode: 'print', title: '', items: [] });
+
+  // Receipt Print Modal (50mm shopping-receipt style outbound list)
+  const [receiptModal, setReceiptModal] = useState<{
+    open: boolean;
+    mode: 'checkout' | 'print';
+    title: string;
+    order: ReceiptOrderData | null;
+  }>({ open: false, mode: 'print', title: '', order: null });
 
   const load = useCallback(async (pid = projectId, ver = versionId, flt = filter) => {
     setLoading(true);
@@ -232,6 +242,44 @@ export const BomPage: React.FC = () => {
     });
   };
 
+  const buildBomReceiptOrder = (items: LabelDataItem[], mult: number): ReceiptOrderData => {
+    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const projTitle = String(data?.selProject?.name || `BOM-${projectId}`);
+    return {
+      orderNo: `BOM-${projectId}-${nowStr.replace(/[-: ]/g, '').slice(0, 12)}`,
+      sourceLabel: `BOM 出库 (${mult} 套)`,
+      createdTime: nowStr,
+      remark: projTitle,
+      items: items.map((it) => ({
+        partId: it.id,
+        model: it.model,
+        productName: it.productName,
+        partNo: it.partNo,
+        packageName: it.packageName,
+        brand: it.brand,
+        location: it.location,
+        qty: it.qty,
+        stockAfter: Math.max(0, Number(it.stock || 0) - Number(it.qty || 0)),
+        remark: it.remark,
+      })),
+    };
+  };
+
+  const handleOpenBomPrintReceipt = (mode: 'print' | 'checkout') => {
+    const mult = Math.max(1, Number(copies) || 1);
+    const labelItems = buildBomLabelItems(data?.selItems || [], mult);
+    if (labelItems.length === 0) {
+      toast('当前视图没有已匹配的库存物料可供生成小票，请先绑定物料', 'warning');
+      return;
+    }
+    setReceiptModal({
+      open: true,
+      mode,
+      title: mode === 'checkout' ? `BOM 整单出库 (${mult} 套) · 小票打印与出库确认` : `BOM 出库小票打印 (${labelItems.length} 项)`,
+      order: buildBomReceiptOrder(labelItems, mult),
+    });
+  };
+
   const handleOpenBomPrintAll = () => {
     const mult = Math.max(1, Number(copies) || 1);
     const labelItems = buildBomLabelItems(data?.selItems || [], mult);
@@ -333,6 +381,12 @@ export const BomPage: React.FC = () => {
                   </button>
                   <button
                     className="btn btn-ghost btn-sm"
+                    onClick={() => handleOpenBomPrintReceipt('print')}
+                  >
+                    <ReceiptText size={13} /> 打印小票
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-sm"
                     onClick={() => apiDownload('bom.shortage_csv', { params: { project_id: projectId, version_id: versionId, quantity: copies }, fallbackFilename: `shortage_${projectId}.csv` }).catch((e) => toast((e as Error).message, 'error'))}
                   >
                     <Download size={13} /> 缺料清单 CSV
@@ -374,6 +428,9 @@ export const BomPage: React.FC = () => {
                     <option value="all_or_nothing">严格齐套出库</option>
                     <option value="allow_partial">允许部分出库</option>
                   </select>
+                  <button className="btn btn-ghost btn-sm" onClick={() => handleOpenBomPrintReceipt('checkout')} title="先打印出库小票再执行出库">
+                    <ReceiptText size={13} /> 小票出库
+                  </button>
                   <button className="btn btn-success btn-sm" onClick={handleCheckout}><Play size={13} /> 整单出库</button>
                 </div>
               </div>
@@ -589,6 +646,16 @@ export const BomPage: React.FC = () => {
         items={printModal.items}
         onClose={() => setPrintModal({ open: false, mode: 'print', title: '', items: [] })}
         onConfirmCheckout={printModal.mode === 'checkout' ? executeBomCheckout : undefined}
+      />
+
+      {/* BOM Receipt Print & Pre-Checkout Modal */}
+      <ReceiptPrintModal
+        open={receiptModal.open}
+        mode={receiptModal.mode}
+        title={receiptModal.title}
+        order={receiptModal.order}
+        onClose={() => setReceiptModal({ open: false, mode: 'print', title: '', order: null })}
+        onConfirmCheckout={receiptModal.mode === 'checkout' ? executeBomCheckout : undefined}
       />
     </div>
   );
