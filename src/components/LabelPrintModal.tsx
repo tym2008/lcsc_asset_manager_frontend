@@ -144,14 +144,14 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
   const allSelected = items.length > 0 && selectedItems.length === items.length;
   const focusedItem = items[previewIdx] || items[0] || {
     id: 0,
-    model: '示例物料',
-    productName: '贴片电容 100nF 50V',
-    partNo: 'C1525',
-    category: '贴片电容',
-    packageName: '0402',
-    brand: '风华(FH)',
-    qty: 10,
-    stock: 100,
+    model: 'CC0603KRX7R9BB103',
+    productName: 'CAP CER 10nF 50V X7R 0603',
+    partNo: 'C1591',
+    category: 'Ceramic Capacitors',
+    packageName: '0603',
+    brand: 'YAGEO(国巨)',
+    qty: 100,
+    stock: 500,
     location: 'A1-02',
     mode: 'out',
   };

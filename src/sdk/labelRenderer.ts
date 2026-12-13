@@ -21,6 +21,38 @@ function fitEllipsis(ctx: CanvasRenderingContext2D, text: string, maxWidthPx: nu
   return text.slice(0, Math.max(1, end)) + '…';
 }
 
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidthPx: number,
+  maxLines: number,
+): string[] {
+  if (maxLines <= 1 || ctx.measureText(text).width <= maxWidthPx) {
+    return [fitEllipsis(ctx, text, maxWidthPx)];
+  }
+  const lines: string[] = [];
+  let current = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = current + ch;
+    if (ctx.measureText(next).width > maxWidthPx && current.length > 0) {
+      lines.push(current);
+      if (lines.length >= maxLines) {
+        const rest = ch + text.slice(i + 1);
+        const last = lines[lines.length - 1];
+        // 若仍有剩余字符，把最后一行截断并补省略号
+        lines[lines.length - 1] = fitEllipsis(ctx, last + rest, maxWidthPx);
+        return lines;
+      }
+      current = ch;
+    } else {
+      current = next;
+    }
+  }
+  if (current) lines.push(fitEllipsis(ctx, current, maxWidthPx));
+  return lines;
+}
+
 export async function renderLabelToCanvas(
   canvas: HTMLCanvasElement,
   item: LabelDataItem,
@@ -100,17 +132,23 @@ export async function renderLabelToCanvas(
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#000000';
 
-    const text = fitEllipsis(ctx, rawText, wPx);
-    if (el.align === 'right') {
-      ctx.textAlign = 'right';
-      ctx.fillText(text, xPx + wPx, yPx);
-    } else if (el.align === 'center') {
-      ctx.textAlign = 'center';
-      ctx.fillText(text, xPx + wPx / 2, yPx);
-    } else {
-      ctx.textAlign = 'left';
-      ctx.fillText(text, xPx, yPx);
-    }
+    const lineStepPx = Math.max(fontPx + 1, Math.round(fontPx * 1.15));
+    const maxLines = Math.max(1, Math.floor((hPx + 1) / lineStepPx));
+    const lines = wrapTextLines(ctx, rawText, wPx, maxLines);
+
+    lines.forEach((lineText, idx) => {
+      const drawY = yPx + idx * lineStepPx;
+      if (el.align === 'right') {
+        ctx.textAlign = 'right';
+        ctx.fillText(lineText, xPx + wPx, drawY);
+      } else if (el.align === 'center') {
+        ctx.textAlign = 'center';
+        ctx.fillText(lineText, xPx + wPx / 2, drawY);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillText(lineText, xPx, drawY);
+      }
+    });
   }
 }
 
