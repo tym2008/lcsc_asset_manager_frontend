@@ -29,6 +29,7 @@ export interface ReceiptItemFieldsConfig {
   location: boolean;
   qty: boolean;
   stockAfter: boolean;
+  remark: boolean;
 }
 
 export interface ReceiptTemplate {
@@ -100,6 +101,7 @@ const DEFAULT_ITEM_FIELDS: ReceiptItemFieldsConfig = {
   location: true,
   qty: true,
   stockAfter: true,
+  remark: true,
 };
 
 export function createBuiltinReceiptTemplates(): ReceiptTemplate[] {
@@ -231,6 +233,7 @@ export function createDemoReceiptOrder(): ReceiptOrderData {
         location: 'A1-03',
         qty: 120,
         stockAfter: 880,
+        remark: '电源退耦',
       },
       {
         partId: 102,
@@ -242,6 +245,7 @@ export function createDemoReceiptOrder(): ReceiptOrderData {
         location: 'B2-01',
         qty: 5,
         stockAfter: 45,
+        remark: '主控芯片',
       },
       {
         partId: 103,
@@ -253,6 +257,7 @@ export function createDemoReceiptOrder(): ReceiptOrderData {
         location: 'C1-08',
         qty: 50,
         stockAfter: 150,
+        remark: '电源防反接',
       },
     ],
   };

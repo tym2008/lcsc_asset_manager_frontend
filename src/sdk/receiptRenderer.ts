@@ -63,21 +63,28 @@ function buildItemDetailLines(
 ): string[] {
   const f = template.itemFields;
   const details: string[] = [];
-  if (f.productName && it.productName && it.productName !== it.model) {
+  if (f.productName && it.productName) {
     details.push(`名称: ${it.productName}`);
   }
-  const chips: string[] = [];
-  if (f.partNo && it.partNo) chips.push(`编号:${it.partNo}`);
-  if (f.packageName && it.packageName) chips.push(`封装:${it.packageName}`);
-  if (f.brand && it.brand) chips.push(`品牌:${it.brand}`);
-  if (f.location && it.location) chips.push(`库位:${it.location}`);
+  if (f.partNo && it.partNo) {
+    details.push(`编号: ${it.partNo}`);
+  }
+  if (f.packageName && it.packageName) {
+    details.push(`封装: ${it.packageName}`);
+  }
+  if (f.brand && it.brand) {
+    details.push(`品牌: ${it.brand}`);
+  }
+  if (f.location && it.location) {
+    details.push(`库位: ${it.location}`);
+  }
+  if (f.qty) {
+    details.push(`数量: ${Math.max(0, Number(it.qty || 0))}`);
+  }
   if (f.stockAfter && typeof it.stockAfter === 'number' && !Number.isNaN(it.stockAfter)) {
-    chips.push(`余:${it.stockAfter}`);
+    details.push(`结余: ${it.stockAfter}`);
   }
-  if (chips.length > 0) {
-    details.push(chips.join('  '));
-  }
-  if (it.remark) {
+  if ((f.remark ?? true) && it.remark) {
     details.push(`备注: ${it.remark}`);
   }
   return details;
@@ -161,32 +168,23 @@ function planReceiptDrawOps(
   // 3. Column Header
   measureCtx.font = buildFont(metaPx, true);
   ops.push({ type: 'text', text: '物料明细', xPx: marginXPx, yPx: y, fontPx: metaPx, bold: true, align: 'left' });
-  if (template.itemFields.qty) {
-    ops.push({ type: 'text', text: '出库数量', xPx: rightPx, yPx: y, fontPx: metaPx, bold: true, align: 'right' });
-  }
   y += Math.round(metaPx * spacing);
   pushDivider(2, 5);
 
-  // 4. Items List (shopping-receipt flow, unlimited height)
-  const qtyColReserve = template.itemFields.qty ? Math.max(Math.round(innerWidthPx * 0.24), bodyPx * 3.5) : 0;
-  const titleMaxW = Math.max(40, innerWidthPx - qtyColReserve);
+  // 4. Items List (each detail field on its own line, unlimited height)
   const indentPx = Math.round(pxPerMm * 1.4);
   const detailMaxW = Math.max(40, innerWidthPx - indentPx);
 
   order.items.forEach((it, idx) => {
-    const qtyStr = `-${Math.max(0, Number(it.qty || 0))}`;
     const primaryTitle = template.itemFields.model
       ? it.model || it.productName || '-'
       : it.productName || it.model || '-';
     const headline = `${idx + 1}. ${primaryTitle}`;
 
     measureCtx.font = buildFont(bodyPx, true);
-    const headLines = wrapTextUnbounded(measureCtx, headline, titleMaxW);
+    const headLines = wrapTextUnbounded(measureCtx, headline, innerWidthPx);
     const bodyLh = Math.round(bodyPx * spacing);
 
-    if (template.itemFields.qty) {
-      ops.push({ type: 'text', text: qtyStr, xPx: rightPx, yPx: y, fontPx: bodyPx, bold: true, align: 'right' });
-    }
     headLines.forEach((line) => {
       ops.push({ type: 'text', text: line, xPx: marginXPx, yPx: y, fontPx: bodyPx, bold: true, align: 'left' });
       y += bodyLh;

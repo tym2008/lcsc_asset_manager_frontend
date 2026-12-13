@@ -28,6 +28,7 @@ const ITEM_FIELD_LABELS: Array<{ key: keyof ReceiptItemFieldsConfig; label: stri
   { key: 'location', label: '存放库位' },
   { key: 'qty', label: '出库数量' },
   { key: 'stockAfter', label: '出库后结余' },
+  { key: 'remark', label: '单品备注' },
 ];
 
 export const ReceiptTemplateEditor: React.FC<ReceiptTemplateEditorProps> = ({
