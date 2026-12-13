@@ -435,6 +435,47 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                       onChange={(e) => setPrinter((prev) => ({ ...prev, speed: Number(e.target.value) }))}
                     />
                   </div>
+                  <div className="form-field">
+                    <label className="form-label">左右偏移 (mm)（负左/正右）</label>
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setPrinter((prev) => ({ ...prev, offsetX: Math.max(-20, Number((prev.offsetX - 0.5).toFixed(2))) }))}
+                      >
+                        -0.5
+                      </button>
+                      <input
+                        type="number"
+                        className="input input-sm mono"
+                        style={{ textAlign: 'center' }}
+                        step={0.5}
+                        min={-20}
+                        max={20}
+                        value={printer.offsetX}
+                        onChange={(e) => setPrinter((prev) => ({ ...prev, offsetX: Math.max(-20, Math.min(20, Number(e.target.value) || 0)) }))}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setPrinter((prev) => ({ ...prev, offsetX: Math.min(20, Number((prev.offsetX + 0.5).toFixed(2))) }))}
+                      >
+                        +0.5
+                      </button>
+                    </div>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">纸张类型</label>
+                    <select
+                      className="select select-sm"
+                      value={printer.gapType}
+                      onChange={(e) => setPrinter((prev) => ({ ...prev, gapType: Number(e.target.value) as 0 | 2 | 3 }))}
+                    >
+                      <option value={2}>间隙标签纸</option>
+                      <option value={0}>连续纸</option>
+                      <option value={3}>黑标卡纸</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -558,6 +599,7 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                 template={activeTemplate}
                 dpi={printer.dpi}
                 qtySource={printer.qtySource}
+                offsetX={printer.offsetX}
                 maxDisplayWidth={320}
               />
 

@@ -175,6 +175,8 @@ export async function printLabels(
       const darkness = Math.max(0, Math.min(14, Math.round(settings.darkness)));
       const speed = Math.max(0, Math.min(4, Math.round(settings.speed)));
 
+      const offsetX = Number(settings.offsetX || 0);
+
       for (let i = 0; i < expanded.length; i++) {
         const item = expanded[i];
         const started = api.startJob({
@@ -185,6 +187,7 @@ export async function printLabels(
           printDarkness: darkness,
           printSpeed: speed,
           gapType: settings.gapType,
+          offsetX,
         });
         if (!started) {
           throw new Error('创建德佟打印任务失败，请检查打印机连接');
@@ -270,9 +273,10 @@ export async function printLabels(
 
     const effectiveDpi: 200 | 300 = settings.dpi >= 300 || puquBleClient.point === 300 ? 300 : 200;
     const renderDpi = effectiveDpi === 300 ? 300 : 203;
+    const offsetX = Number(settings.offsetX || 0);
 
     for (let i = 0; i < expanded.length; i++) {
-      const bmp = await renderLabelBitmapData(expanded[i], template, renderDpi, settings.qtySource);
+      const bmp = await renderLabelBitmapData(expanded[i], template, renderDpi, settings.qtySource, offsetX);
       await puquBleClient.printBitmap(bmp.rgba, bmp.width, bmp.height, effectiveDpi);
       onProgress?.(i + 1, expanded.length);
     }
@@ -281,8 +285,9 @@ export async function printLabels(
 
   // Browser print fallback (exact mm dimensions)
   const imgs: string[] = [];
+  const offsetX = Number(settings.offsetX || 0);
   for (let i = 0; i < expanded.length; i++) {
-    const bmp = await renderLabelBitmapData(expanded[i], template, settings.dpi, settings.qtySource);
+    const bmp = await renderLabelBitmapData(expanded[i], template, settings.dpi, settings.qtySource, offsetX);
     imgs.push(bmp.dataUrl);
     onProgress?.(i + 1, expanded.length);
   }

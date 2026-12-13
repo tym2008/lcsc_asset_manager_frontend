@@ -59,6 +59,7 @@ export async function renderLabelToCanvas(
   template: LabelTemplate,
   dpi: LabelDpi,
   qtySource: QtySource,
+  offsetX = 0,
 ): Promise<void> {
   const pxPerMm = getDotsPerMm(dpi);
   const widthPx = Math.max(64, Math.round(template.widthMm * pxPerMm));
@@ -73,6 +74,10 @@ export async function renderLabelToCanvas(
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, widthPx, heightPx);
+
+  const offsetPx = Math.round((Number(offsetX) || 0) * pxPerMm);
+  ctx.save();
+  ctx.translate(offsetPx, 0);
 
   const lineThick = Math.max(1, Math.round(0.28 * pxPerMm));
   ctx.strokeStyle = '#000000';
@@ -150,6 +155,8 @@ export async function renderLabelToCanvas(
       }
     });
   }
+
+  ctx.restore();
 }
 
 export async function renderLabelBitmapData(
@@ -157,9 +164,10 @@ export async function renderLabelBitmapData(
   template: LabelTemplate,
   dpi: LabelDpi,
   qtySource: QtySource,
+  offsetX = 0,
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; dataUrl: string }> {
   const canvas = document.createElement('canvas');
-  await renderLabelToCanvas(canvas, item, template, dpi, qtySource);
+  await renderLabelToCanvas(canvas, item, template, dpi, qtySource, offsetX);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     throw new Error('无法创建标签画布上下文');

@@ -405,6 +405,35 @@ export const PrintPage: React.FC = () => {
                 onChange={(e) => setPrinter((prev) => ({ ...prev, speed: Number(e.target.value) }))}
               />
             </div>
+            <div className="form-field">
+              <label className="form-label">左右偏移 (mm)（负左/正右）</label>
+              <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setPrinter((prev) => ({ ...prev, offsetX: Math.max(-20, Number((prev.offsetX - 0.5).toFixed(2))) }))}
+                >
+                  -0.5
+                </button>
+                <input
+                  type="number"
+                  className="input input-sm mono"
+                  style={{ textAlign: 'center' }}
+                  step={0.5}
+                  min={-20}
+                  max={20}
+                  value={printer.offsetX}
+                  onChange={(e) => setPrinter((prev) => ({ ...prev, offsetX: Math.max(-20, Math.min(20, Number(e.target.value) || 0)) }))}
+                />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setPrinter((prev) => ({ ...prev, offsetX: Math.min(20, Number((prev.offsetX + 0.5).toFixed(2))) }))}
+                >
+                  +0.5
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -490,6 +519,7 @@ export const PrintPage: React.FC = () => {
               template={activeTemplate}
               dpi={printer.dpi}
               qtySource={printer.qtySource}
+              offsetX={printer.offsetX}
             />
           </div>
         </div>

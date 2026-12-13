@@ -7,6 +7,7 @@ interface LabelPreviewCanvasProps {
   template: LabelTemplate;
   dpi: LabelDpi;
   qtySource: QtySource;
+  offsetX?: number;
   maxDisplayWidth?: number;
 }
 
@@ -15,6 +16,7 @@ export const LabelPreviewCanvas: React.FC<LabelPreviewCanvasProps> = ({
   template,
   dpi,
   qtySource,
+  offsetX = 0,
   maxDisplayWidth = 340,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -23,7 +25,7 @@ export const LabelPreviewCanvas: React.FC<LabelPreviewCanvasProps> = ({
     let cancelled = false;
     const el = canvasRef.current;
     if (!el) return;
-    renderLabelToCanvas(el, item, template, dpi, qtySource).catch(() => {
+    renderLabelToCanvas(el, item, template, dpi, qtySource, offsetX).catch(() => {
       if (!cancelled && el) {
         const ctx = el.getContext('2d');
         if (ctx) ctx.clearRect(0, 0, el.width, el.height);
@@ -32,7 +34,7 @@ export const LabelPreviewCanvas: React.FC<LabelPreviewCanvasProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [item, template, dpi, qtySource]);
+  }, [item, template, dpi, qtySource, offsetX]);
 
   const aspect = template.heightMm / Math.max(1, template.widthMm);
   const displayWidth = Math.min(maxDisplayWidth, Math.max(210, template.widthMm * 7.2));
@@ -67,6 +69,7 @@ export const LabelPreviewCanvas: React.FC<LabelPreviewCanvasProps> = ({
       </div>
       <div className="mono" style={{ fontSize: 11, color: 'var(--text2)' }}>
         {template.widthMm}mm × {template.heightMm}mm · {dpi} DPI（{dpi >= 300 ? template.widthMm * 12 : template.widthMm * 8} × {dpi >= 300 ? template.heightMm * 12 : template.heightMm * 8} px）
+        {offsetX !== 0 ? ` · 偏移 ${offsetX > 0 ? '+' : ''}${offsetX}mm` : ''}
       </div>
     </div>
   );
