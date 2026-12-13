@@ -599,7 +599,6 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                 template={activeTemplate}
                 dpi={printer.dpi}
                 qtySource={printer.qtySource}
-                offsetX={printer.offsetX}
                 maxDisplayWidth={320}
               />
 

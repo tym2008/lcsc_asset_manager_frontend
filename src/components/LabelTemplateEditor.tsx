@@ -98,7 +98,6 @@ export const LabelTemplateEditor: React.FC<LabelTemplateEditorProps> = ({
           template={activeTemplate}
           dpi={printer.dpi}
           qtySource={printer.qtySource}
-          offsetX={printer.offsetX}
           maxDisplayWidth={compact ? 300 : 340}
         />
 

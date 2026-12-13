@@ -519,7 +519,6 @@ export const PrintPage: React.FC = () => {
               template={activeTemplate}
               dpi={printer.dpi}
               qtySource={printer.qtySource}
-              offsetX={printer.offsetX}
             />
           </div>
         </div>
