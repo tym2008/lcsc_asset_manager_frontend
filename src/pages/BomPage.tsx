@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Download, Layers, Link2, Play, Plus, Printer, ReceiptText, Trash2, Upload } from 'lucide-react';
 import { apiDownload, apiGet, apiPost, apiUpload } from '../api/client';
 import { BomBindPartModal, type BomBindTargetItem } from '../components/BomBindPartModal';
+import { BomCheckoutModal, type BomCheckoutPlan } from '../components/BomCheckoutModal';
 import { LabelPrintModal } from '../components/LabelPrintModal';
 import { ReceiptPrintModal } from '../components/ReceiptPrintModal';
 import { useAuth } from '../context/AuthContext';
@@ -49,7 +50,13 @@ export const BomPage: React.FC = () => {
 
   // Checkout modal
   const [copies, setCopies] = useState('1');
-  const [checkoutMode, setCheckoutMode] = useState<'all_or_nothing' | 'allow_partial'>('all_or_nothing');
+  const [checkoutMode, setCheckoutMode] = useState<'all_or_nothing' | 'partial'>('all_or_nothing');
+  const [checkoutModal, setCheckoutModal] = useState<{
+    open: boolean;
+    focus: 'checkout' | 'receipt' | 'label';
+    items: Array<Record<string, unknown>>;
+  }>({ open: false, focus: 'checkout', items: [] });
+  const [pendingPlan, setPendingPlan] = useState<BomCheckoutPlan | null>(null);
 
   // Manual bind modal
   const [bindTarget, setBindTarget] = useState<BomBindTargetItem | null>(null);
@@ -207,76 +214,103 @@ export const BomPage: React.FC = () => {
       });
   };
 
-  const executeBomCheckout = async () => {
+  const executeBomCheckout = async (plan?: BomCheckoutPlan) => {
     if (!projectId) return;
-    await apiPost('bom.checkout', {
+    const activePlan = plan || pendingPlan;
+    const res = await apiPost<{ message?: string }>('bom.checkout', {
       project_id: projectId,
       version_id: versionId,
-      copies: Number(copies) || 1,
-      checkout_mode: checkoutMode,
+      copies: activePlan ? activePlan.copies : Math.max(1, Number(copies) || 1),
+      checkout_mode: activePlan ? activePlan.checkoutMode : checkoutMode,
+      loss_mode: activePlan ? activePlan.lossMode : 'none',
+      loss_value: activePlan ? activePlan.lossValue : 0,
+      item_qtys: activePlan ? JSON.stringify(activePlan.itemQtys) : undefined,
     });
-    toast('BOM 整单出库成功', 'success');
+    toast(res?.message || 'BOM 整单出库成功', 'success');
+    setCheckoutModal({ open: false, focus: 'checkout', items: [] });
     setPrintModal({ open: false, mode: 'print', title: '', items: [] });
+    setReceiptModal({ open: false, mode: 'print', title: '', order: null });
+    setPendingPlan(null);
     load(projectId, versionId, filter);
   };
 
-  const handleCheckout = async () => {
+  const openBomCheckoutModal = async (focus: 'checkout' | 'receipt' | 'label') => {
     if (!projectId) return;
-    const mult = Math.max(1, Number(copies) || 1);
-    const labelItems = buildBomLabelItems(data?.selItems || [], mult);
-    if (labelItems.length === 0) {
-      // 无可打印的已匹配物料时，直接走原确认提示与后端校验提示
-      if (!(await confirm({ title: '整单出库', message: `确认按 ${mult} 套数量扣减库存？`, okText: '确认出库', danger: true }))) return;
+    let fullItems = data?.selItems || [];
+    if (filter !== '') {
       try {
-        await executeBomCheckout();
+        const full = await apiGet<BomOverview>('bom.overview', {
+          id: projectId,
+          bom_ver: versionId || undefined,
+        });
+        fullItems = full.selItems || [];
       } catch (e) {
-        toast((e as Error).message, 'error');
+        toast((e as Error).message || '读取 BOM 完整明细失败', 'error');
+        return;
       }
+    }
+    if (fullItems.length === 0) {
+      toast('当前 BOM 版本没有可出库明细', 'warning');
       return;
     }
-    setPrintModal({
-      open: true,
-      mode: 'checkout',
-      title: `BOM 整单出库 (${mult} 套) · 标签打印与出库确认`,
-      items: labelItems,
-    });
+    setCheckoutModal({ open: true, focus, items: fullItems });
   };
 
-  const buildBomReceiptOrder = (items: LabelDataItem[], mult: number): ReceiptOrderData => {
+  const handleCheckout = async () => {
+    await openBomCheckoutModal('checkout');
+  };
+
+  const buildBomReceiptOrder = (
+    items: ReceiptOrderData['items'],
+    mult: number,
+    lossDesc = '',
+  ): ReceiptOrderData => {
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const projTitle = String(data?.selProject?.name || `BOM-${projectId}`);
     return {
       orderNo: `BOM-${projectId}-${nowStr.replace(/[-: ]/g, '').slice(0, 12)}`,
-      sourceLabel: `BOM 出库 (${mult} 套)`,
+      sourceLabel: `BOM 出库 (${mult} 套${lossDesc ? ' · ' + lossDesc : ''})`,
       createdTime: nowStr,
       remark: projTitle,
-      items: items.map((it) => ({
-        partId: it.id,
-        model: it.model,
-        productName: it.productName,
-        partNo: it.partNo,
-        packageName: it.packageName,
-        brand: it.brand,
-        location: it.location,
-        qty: it.qty,
-        stockAfter: Math.max(0, Number(it.stock || 0) - Number(it.qty || 0)),
-        remark: it.remark,
-      })),
+      items,
     };
   };
 
+  const formatPlanLossDesc = (plan: BomCheckoutPlan): string => {
+    if (plan.lossMode === 'percent' && plan.lossValue > 0) return `+${plan.lossValue}%备损`;
+    if (plan.lossMode === 'fixed' && plan.lossValue > 0) return `+${plan.lossValue}件备损`;
+    if (plan.lossMode === 'manual') return '手动调节';
+    return '';
+  };
+
   const handleOpenBomPrintReceipt = (mode: 'print' | 'checkout') => {
+    if (mode === 'checkout') {
+      void openBomCheckoutModal('receipt');
+      return;
+    }
     const mult = Math.max(1, Number(copies) || 1);
     const labelItems = buildBomLabelItems(data?.selItems || [], mult);
     if (labelItems.length === 0) {
       toast('当前视图没有已匹配的库存物料可供生成小票，请先绑定物料', 'warning');
       return;
     }
+    const receiptItems: ReceiptOrderData['items'] = labelItems.map((it) => ({
+      partId: it.id,
+      model: it.model,
+      productName: it.productName,
+      partNo: it.partNo,
+      packageName: it.packageName,
+      brand: it.brand,
+      location: it.location,
+      qty: it.qty,
+      stockAfter: Math.max(0, Number(it.stock || 0) - Number(it.qty || 0)),
+      remark: it.remark,
+    }));
     setReceiptModal({
       open: true,
-      mode,
-      title: mode === 'checkout' ? `BOM 整单出库 (${mult} 套) · 小票打印与出库确认` : `BOM 出库小票打印 (${labelItems.length} 项)`,
-      order: buildBomReceiptOrder(labelItems, mult),
+      mode: 'print',
+      title: `BOM 出库小票打印 (${labelItems.length} 项)`,
+      order: buildBomReceiptOrder(receiptItems, mult),
     });
   };
 
@@ -426,7 +460,7 @@ export const BomPage: React.FC = () => {
                   <input className="input input-sm mono" style={{ width: 65 }} type="number" min="1" value={copies} onChange={(e) => setCopies(e.target.value)} title="出库套数" />
                   <select className="select select-sm" style={{ width: 120 }} value={checkoutMode} onChange={(e) => setCheckoutMode(e.target.value as typeof checkoutMode)}>
                     <option value="all_or_nothing">严格齐套出库</option>
-                    <option value="allow_partial">允许部分出库</option>
+                    <option value="partial">允许部分出库</option>
                   </select>
                   <button className="btn btn-ghost btn-sm" onClick={() => handleOpenBomPrintReceipt('checkout')} title="先打印出库小票再执行出库">
                     <ReceiptText size={13} /> 小票出库
@@ -638,6 +672,46 @@ export const BomPage: React.FC = () => {
         onSuccess={() => load(projectId, versionId, filter)}
       />
 
+      {/* BOM Checkout (Copies + Loss + Per-Item Actual Qty) Modal */}
+      <BomCheckoutModal
+        open={checkoutModal.open}
+        projectName={String(data?.selProject?.name || '')}
+        items={checkoutModal.items}
+        initialCopies={Math.max(1, Number(copies) || 1)}
+        initialMode={checkoutMode}
+        initialFocus={checkoutModal.focus}
+        onClose={() => setCheckoutModal({ open: false, focus: 'checkout', items: [] })}
+        onDirectCheckout={async (plan) => {
+          try {
+            await executeBomCheckout(plan);
+          } catch (e) {
+            toast((e as Error).message, 'error');
+          }
+        }}
+        onProceedLabels={(plan) => {
+          setPendingPlan(plan);
+          setCheckoutModal({ open: false, focus: 'checkout', items: [] });
+          const desc = formatPlanLossDesc(plan);
+          setPrintModal({
+            open: true,
+            mode: 'checkout',
+            title: `BOM 出库 (${plan.copies} 套${desc ? ' · ' + desc : ''}) · 标签打印与出库确认`,
+            items: plan.labelItems,
+          });
+        }}
+        onProceedReceipt={(plan) => {
+          setPendingPlan(plan);
+          setCheckoutModal({ open: false, focus: 'checkout', items: [] });
+          const desc = formatPlanLossDesc(plan);
+          setReceiptModal({
+            open: true,
+            mode: 'checkout',
+            title: `BOM 出库 (${plan.copies} 套${desc ? ' · ' + desc : ''}) · 小票打印与出库确认`,
+            order: buildBomReceiptOrder(plan.receiptItems, plan.copies, desc),
+          });
+        }}
+      />
+
       {/* BOM Label Print & Pre-Checkout Modal */}
       <LabelPrintModal
         open={printModal.open}
@@ -645,7 +719,7 @@ export const BomPage: React.FC = () => {
         title={printModal.title}
         items={printModal.items}
         onClose={() => setPrintModal({ open: false, mode: 'print', title: '', items: [] })}
-        onConfirmCheckout={printModal.mode === 'checkout' ? executeBomCheckout : undefined}
+        onConfirmCheckout={printModal.mode === 'checkout' ? () => executeBomCheckout() : undefined}
       />
 
       {/* BOM Receipt Print & Pre-Checkout Modal */}
@@ -655,7 +729,7 @@ export const BomPage: React.FC = () => {
         title={receiptModal.title}
         order={receiptModal.order}
         onClose={() => setReceiptModal({ open: false, mode: 'print', title: '', order: null })}
-        onConfirmCheckout={receiptModal.mode === 'checkout' ? executeBomCheckout : undefined}
+        onConfirmCheckout={receiptModal.mode === 'checkout' ? () => executeBomCheckout() : undefined}
       />
     </div>
   );
