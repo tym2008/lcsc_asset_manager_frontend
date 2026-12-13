@@ -71,7 +71,7 @@ export interface LabelDataItem {
 }
 
 export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
-  brand: 'dtpweb',
+  brand: 'puqu',
   printerName: '',
   dpi: 203,
   darkness: 6,

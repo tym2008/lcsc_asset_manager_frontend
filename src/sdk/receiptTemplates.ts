@@ -79,7 +79,7 @@ export interface ReceiptOrderData {
 }
 
 export const DEFAULT_RECEIPT_PRINTER_SETTINGS: ReceiptPrinterSettings = {
-  brand: 'escpos_usb',
+  brand: 'dtpweb',
   printerName: '',
   dpi: 203,
   darkness: 7,

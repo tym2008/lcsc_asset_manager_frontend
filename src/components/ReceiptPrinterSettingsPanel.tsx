@@ -122,10 +122,10 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
   };
 
   const brands: Array<{ id: ReceiptPrinterBrand; label: string; icon: React.ReactNode }> = [
-    { id: 'escpos_usb', label: 'ESC/POS USB', icon: <Usb size={13} /> },
-    { id: 'escpos_serial', label: 'ESC/POS 串口', icon: <Cable size={13} /> },
     { id: 'dtpweb', label: '德佟连续纸', icon: <Printer size={13} /> },
     { id: 'puqu', label: '普趣连续纸', icon: <Bluetooth size={13} /> },
+    { id: 'escpos_usb', label: 'ESC/POS USB', icon: <Usb size={13} /> },
+    { id: 'escpos_serial', label: 'ESC/POS 串口', icon: <Cable size={13} /> },
     { id: 'browser', label: '浏览器打印', icon: <Printer size={13} /> },
   ];
 
