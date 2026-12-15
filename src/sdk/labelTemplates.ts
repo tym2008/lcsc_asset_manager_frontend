@@ -46,7 +46,7 @@ export interface PrinterSettings {
   dpi: LabelDpi;
   darkness: number; // 0..14（德佟 0..14；普趣自动映射 1..11）
   speed: number; // 0..4（德佟 0..4；普趣自动映射 1..5）
-  gapType: 0 | 2 | 3; // 2=间隙纸, 0=连续纸, 3=黑标纸
+  gapType: 0 | 1 | 2 | 3 | 4; // 1(或0)=连续纸, 2=间隙纸, 3=黑标纸, 4=黑隙纸
   offsetX: number; // 水平左右偏移量 mm（负值左移，正值右移）
   activeTemplateId: string;
   qtySource: QtySource;
@@ -76,7 +76,7 @@ export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   dpi: 203,
   darkness: 6,
   speed: 2,
-  gapType: 2,
+  gapType: 3,
   offsetX: 0,
   activeTemplateId: 'tpl_40x30',
   qtySource: 'op',

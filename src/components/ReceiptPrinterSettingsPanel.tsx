@@ -4,7 +4,12 @@ import { useToast } from '../context/ToastContext';
 import { escposClient, isWebSerialSupported, isWebUsbSupported } from '../sdk/escposPrinter';
 import type { LabelDpi } from '../sdk/labelTemplates';
 import { detectDtpWebPrinters, type DtpWebPrinterOption } from '../sdk/printerManager';
-import { isWebBluetoothSupported, puquBleClient } from '../sdk/puquWebBluetooth';
+import {
+  PUQU_PAPER_TYPE_OPTIONS,
+  isWebBluetoothSupported,
+  mapGapTypeToPuquPaperType,
+  puquBleClient,
+} from '../sdk/puquWebBluetooth';
 import type {
   ReceiptPrinterBrand,
   ReceiptPrinterSettings,
@@ -81,7 +86,7 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
       if (puquBleClient.point === 300) {
         onChangePrinter((prev) => ({ ...prev, dpi: 300 }));
       }
-      await puquBleClient.setPaperType(1).catch(() => {});
+      await puquBleClient.setPaperType(mapGapTypeToPuquPaperType(printer.gapType ?? 1)).catch(() => {});
       toast(`已连接普趣打印机：${puquBleClient.deviceName}`, 'success');
     } catch (e) {
       toast((e as Error).message || '连接普趣蓝牙失败', 'error');
@@ -254,7 +259,7 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void checkDtp()} disabled={dtpChecking}>
             <RefreshCw size={12} /> {dtpChecking ? '检测中...' : '刷新打印机'}
           </button>
-          <span className="badge badge-gray">自动以连续小票纸模式（gapType=0）按实际长度输出</span>
+          <span className="badge badge-gray">德佟打印将按所选纸张类型及实际内容长度输出（默认连续纸）</span>
         </div>
       )}
 
@@ -307,6 +312,27 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
           >
             <option value={203}>203 DPI (8 dots/mm)</option>
             <option value={300}>300 DPI (12 dots/mm)</option>
+          </select>
+        </div>
+
+        <div className="form-field">
+          <label className="form-label">纸张类型（1~4）</label>
+          <select
+            className="select select-sm"
+            value={mapGapTypeToPuquPaperType(printer.gapType ?? 1)}
+            onChange={(e) => {
+              const nextGap = Number(e.target.value) as 1 | 2 | 3 | 4;
+              onChangePrinter((prev) => ({ ...prev, gapType: nextGap }));
+              if (printer.brand === 'puqu' && puquBleClient.isGattAlive()) {
+                void puquBleClient.setPaperType(nextGap).catch(() => {});
+              }
+            }}
+          >
+            {PUQU_PAPER_TYPE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
         </div>
 

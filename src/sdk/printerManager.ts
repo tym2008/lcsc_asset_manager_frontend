@@ -8,7 +8,7 @@ import {
   type PrinterSettings,
 } from './labelTemplates';
 import { renderLabelBitmapData } from './labelRenderer';
-import { isWebBluetoothSupported, mapGapTypeToPuquPaperType, puquBleClient } from './puquWebBluetooth';
+import { isWebBluetoothSupported, mapGapTypeToPuquPaperType, mapPaperTypeToDtpGapType, puquBleClient } from './puquWebBluetooth';
 
 export interface DtpWebPrinterOption {
   name: string;
@@ -186,7 +186,7 @@ export async function printLabels(
           printer: { name: targetPrinter.name, ip: targetPrinter.ip, type: targetPrinter.type },
           printDarkness: darkness,
           printSpeed: speed,
-          gapType: settings.gapType,
+          gapType: mapPaperTypeToDtpGapType(settings.gapType),
           offsetX,
         });
         if (!started) {

@@ -5,7 +5,7 @@ import {
   getDtpInstance,
   openDtpPrinterAsync,
 } from './printerManager';
-import { isWebBluetoothSupported, puquBleClient } from './puquWebBluetooth';
+import { isWebBluetoothSupported, mapGapTypeToPuquPaperType, mapPaperTypeToDtpGapType, puquBleClient } from './puquWebBluetooth';
 import { renderReceiptBitmapData } from './receiptRenderer';
 import type {
   ReceiptOrderData,
@@ -60,7 +60,7 @@ export async function printReceiptOrder(
         printer: { name: targetPrinter.name, ip: targetPrinter.ip, type: targetPrinter.type },
         printDarkness: darkness,
         printSpeed: speed,
-        gapType: 0, // 连续纸（小票纸）
+        gapType: mapPaperTypeToDtpGapType(settings.gapType ?? 1),
         offsetX,
       });
       if (!started) {
@@ -94,8 +94,8 @@ export async function printReceiptOrder(
 
     const pqDarkness = Math.max(1, Math.min(11, Math.round((settings.darkness / 14) * 10) + 1));
     const pqSpeed = Math.max(1, Math.min(5, Math.round(settings.speed) + 1));
-    // 普趣连续小票纸固定使用 paperType = 1
-    await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, 1, { paperFeed: 1 });
+    const pqPaperType = mapGapTypeToPuquPaperType(settings.gapType ?? 1);
+    await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType, { paperFeed: 1 });
 
     const effectiveDpi: 200 | 300 = settings.dpi >= 300 || puquBleClient.point === 300 ? 300 : 200;
     const renderDpi = effectiveDpi === 300 ? 300 : 203;
@@ -113,7 +113,7 @@ export async function printReceiptOrder(
       for (let y = 0; y < bmp.height; y += maxSliceH) {
         const sliceH = Math.min(maxSliceH, bmp.height - y);
         const isLastSlice = y + sliceH >= bmp.height;
-        await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, 1, {
+        await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType, {
           paperFeed: isLastSlice ? 1 : 2,
           temporary: true,
         });

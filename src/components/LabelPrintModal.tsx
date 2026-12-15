@@ -20,7 +20,12 @@ import {
   type PrinterSettings,
 } from '../sdk/labelTemplates';
 import { detectDtpWebPrinters, printLabels, type DtpWebPrinterOption } from '../sdk/printerManager';
-import { isWebBluetoothSupported, mapGapTypeToPuquPaperType, puquBleClient } from '../sdk/puquWebBluetooth';
+import {
+  PUQU_PAPER_TYPE_OPTIONS,
+  isWebBluetoothSupported,
+  mapGapTypeToPuquPaperType,
+  puquBleClient,
+} from '../sdk/puquWebBluetooth';
 import { LabelPreviewCanvas } from './LabelPreviewCanvas';
 import { LabelTemplateEditor } from './LabelTemplateEditor';
 
@@ -466,21 +471,23 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                     </div>
                   </div>
                   <div className="form-field">
-                    <label className="form-label">纸张类型</label>
+                    <label className="form-label">纸张类型（1~4）</label>
                     <select
                       className="select select-sm"
-                      value={printer.gapType}
+                      value={mapGapTypeToPuquPaperType(printer.gapType)}
                       onChange={(e) => {
-                        const nextGap = Number(e.target.value) as 0 | 2 | 3;
+                        const nextGap = Number(e.target.value) as 1 | 2 | 3 | 4;
                         setPrinter((prev) => ({ ...prev, gapType: nextGap }));
                         if (printer.brand === 'puqu' && puquBleClient.isGattAlive()) {
-                          void puquBleClient.setPaperType(mapGapTypeToPuquPaperType(nextGap)).catch(() => {});
+                          void puquBleClient.setPaperType(nextGap).catch(() => {});
                         }
                       }}
                     >
-                      <option value={2}>间隙标签纸</option>
-                      <option value={0}>连续纸</option>
-                      <option value={3}>黑标卡纸</option>
+                      {PUQU_PAPER_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>

@@ -23,11 +23,29 @@ function isGattDisconnectedError(err: unknown): boolean {
 
 export type PuquPaperType = 1 | 2 | 3 | 4; // 1=连续纸, 2=间隙纸, 3=黑标纸, 4=黑隙纸
 
-/** 将统一 gapType（0=连续, 2=间隙, 3=黑标）映射为普趣协议 paperType */
+export const PUQU_PAPER_TYPE_OPTIONS: Array<{ value: PuquPaperType; label: string }> = [
+  { value: 1, label: '1 · 连续纸' },
+  { value: 2, label: '2 · 间隙纸' },
+  { value: 3, label: '3 · 黑标纸' },
+  { value: 4, label: '4 · 黑隙纸' },
+];
+
+/** 将配置值（0/1=连续, 2=间隙, 3=黑标, 4=黑隙）映射为普趣协议 paperType (1~4) */
 export function mapGapTypeToPuquPaperType(gapType: number): PuquPaperType {
-  if (gapType === 0) return 1; // 连续纸
+  if (gapType === 0 || gapType === 1) return 1; // 连续纸
+  if (gapType === 2) return 2; // 间隙纸
   if (gapType === 3) return 3; // 黑标纸
-  return 2; // 间隙标签纸
+  if (gapType === 4) return 4; // 黑隙纸
+  return 3;
+}
+
+/** 将配置值（0/1=连续, 2=间隙, 3=黑标, 4=黑隙）映射为德佟 LPA_GapType */
+export function mapPaperTypeToDtpGapType(gapType: number): number {
+  if (gapType === 0 || gapType === 1) return 0; // LPA_GapType.None 连续纸
+  if (gapType === 2) return 2; // LPA_GapType.Gap 间隙纸
+  if (gapType === 3) return 3; // LPA_GapType.Black 黑标纸
+  if (gapType === 4) return 4; // LPA_GapType.Trans 黑隙/透明
+  return 3;
 }
 
 export interface PuquDeviceDetails {

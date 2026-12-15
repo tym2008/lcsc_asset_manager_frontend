@@ -13,6 +13,7 @@ export interface ReceiptPrinterSettings {
   dpi: LabelDpi; // 203 | 300 (普趣/德佟/ESC-POS光栅)
   darkness: number; // 0..14
   speed: number; // 0..4
+  gapType: 0 | 1 | 2 | 3 | 4; // 1(或0)=连续纸, 2=间隙纸, 3=黑标纸, 4=黑隙纸
   offsetX: number; // -20..20 mm (仅实际打印补偿物理偏移，预览不变)
   feedBottomMm: number; // 0..50 mm 纸尾留白/走纸长度
   cutPaper: boolean; // ESC/POS 自动切纸
@@ -86,6 +87,7 @@ export const DEFAULT_RECEIPT_PRINTER_SETTINGS: ReceiptPrinterSettings = {
   dpi: 203,
   darkness: 7,
   speed: 2,
+  gapType: 1,
   offsetX: 0,
   feedBottomMm: 6,
   cutPaper: true,
