@@ -21,6 +21,15 @@ function isGattDisconnectedError(err: unknown): boolean {
   return msg.includes('disconnected') || msg.includes('gatt') || msg.includes('not connected');
 }
 
+export type PuquPaperType = 1 | 2 | 3 | 4; // 1=连续纸, 2=间隙纸, 3=黑标纸, 4=黑隙纸
+
+/** 将统一 gapType（0=连续, 2=间隙, 3=黑标）映射为普趣协议 paperType */
+export function mapGapTypeToPuquPaperType(gapType: number): PuquPaperType {
+  if (gapType === 0) return 1; // 连续纸
+  if (gapType === 3) return 3; // 黑标纸
+  return 2; // 间隙标签纸
+}
+
 export interface PuquDeviceDetails {
   darkness: number; // 1..11 (UI 显示通常为 darkness + 4，即 5..15)
   speed: number; // 1..5
@@ -563,13 +572,21 @@ class PuquWebBluetoothClient {
     await this.writePacket([58, 90, 0, 0, 0, 0, 0, 10]);
   }
 
-  public async setDeviceDetails(darkness: number, speed: number, paperType?: number): Promise<void> {
+  public async setDeviceDetails(
+    darkness: number,
+    speed: number,
+    paperType?: number,
+    options?: { paperFeed?: number; temporary?: boolean },
+  ): Promise<void> {
+    if (!this.isGattAlive()) {
+      await this.ensureConnected();
+    }
     const d = Math.max(1, Math.min(11, Math.round(darkness)));
     const s = Math.max(1, Math.min(5, Math.round(speed)));
     const cur = this.details || {
       darkness: d,
       speed: s,
-      paperType: paperType ?? 1,
+      paperType: paperType ?? 2,
       paperFeed: 1,
       close: 1,
       language: 1,
@@ -578,19 +595,34 @@ class PuquWebBluetoothClient {
       warning: 0,
       point: this.point,
     };
-    const pt = paperType ?? cur.paperType;
+    const pt =
+      typeof paperType === 'number' && [1, 2, 3, 4].includes(paperType)
+        ? paperType
+        : cur.paperType;
+    const pf =
+      typeof options?.paperFeed === 'number' && [1, 2].includes(options.paperFeed)
+        ? options.paperFeed
+        : cur.paperFeed;
     const cmd = [
       58,
       90,
       ((d & 15) << 4) | (s & 15),
-      ((pt & 15) << 4) | (cur.paperFeed & 15),
+      ((pt & 15) << 4) | (pf & 15),
       ((cur.close & 15) << 4) | (cur.language & 15),
       (cur.sound & 15) << 4,
       0,
-      218,
+      options?.temporary ? 202 : 218,
     ];
     await this.writePacket(cmd);
-    this.details = { ...cur, darkness: d, speed: s, paperType: pt };
+    this.details = { ...cur, darkness: d, speed: s, paperType: pt, paperFeed: pf };
+    // 给设备预留参数生效时间，防止立即下发位图时仍沿用旧传感器/纸张间隔设置
+    await this.delay(100);
+  }
+
+  public async setPaperType(paperType: PuquPaperType, temporary = false): Promise<void> {
+    const d = this.details?.darkness ?? 5;
+    const s = this.details?.speed ?? 3;
+    await this.setDeviceDetails(d, s, paperType, { paperFeed: 1, temporary });
   }
 
   private async waitReady(timeoutMs = 8000): Promise<void> {

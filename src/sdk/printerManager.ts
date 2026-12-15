@@ -8,7 +8,7 @@ import {
   type PrinterSettings,
 } from './labelTemplates';
 import { renderLabelBitmapData } from './labelRenderer';
-import { isWebBluetoothSupported, puquBleClient } from './puquWebBluetooth';
+import { isWebBluetoothSupported, mapGapTypeToPuquPaperType, puquBleClient } from './puquWebBluetooth';
 
 export interface DtpWebPrinterOption {
   name: string;
@@ -265,11 +265,11 @@ export async function printLabels(
       await puquBleClient.ensureConnected();
     }
 
-    // 映射 0..14 -> 普趣 1..11 浓度，0..4 -> 普趣 1..5 速度
+    // 映射 0..14 -> 普趣 1..11 浓度，0..4 -> 普趣 1..5 速度；纸张类型：1=连续纸, 2=间隙纸, 3=黑标纸
     const pqDarkness = Math.max(1, Math.min(11, Math.round((settings.darkness / 14) * 10) + 1));
     const pqSpeed = Math.max(1, Math.min(5, Math.round(settings.speed) + 1));
-    const pqPaperType = settings.gapType === 0 ? 2 : settings.gapType === 3 ? 3 : 1;
-    await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType).catch(() => {});
+    const pqPaperType = mapGapTypeToPuquPaperType(settings.gapType);
+    await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType, { paperFeed: 1 });
 
     const effectiveDpi: 200 | 300 = settings.dpi >= 300 || puquBleClient.point === 300 ? 300 : 200;
     const renderDpi = effectiveDpi === 300 ? 300 : 203;

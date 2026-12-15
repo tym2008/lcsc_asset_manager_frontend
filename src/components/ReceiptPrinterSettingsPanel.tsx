@@ -81,6 +81,7 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
       if (puquBleClient.point === 300) {
         onChangePrinter((prev) => ({ ...prev, dpi: 300 }));
       }
+      await puquBleClient.setPaperType(1).catch(() => {});
       toast(`已连接普趣打印机：${puquBleClient.deviceName}`, 'success');
     } catch (e) {
       toast((e as Error).message || '连接普趣蓝牙失败', 'error');

@@ -24,7 +24,7 @@ import {
   type PrinterSettings,
 } from '../sdk/labelTemplates';
 import { detectDtpWebPrinters, printLabels, type DtpWebPrinterOption } from '../sdk/printerManager';
-import { isWebBluetoothSupported, puquBleClient } from '../sdk/puquWebBluetooth';
+import { isWebBluetoothSupported, mapGapTypeToPuquPaperType, puquBleClient } from '../sdk/puquWebBluetooth';
 
 interface PrintPart {
   id: number;
@@ -189,6 +189,7 @@ export const PrintPage: React.FC = () => {
       if (puquBleClient.point === 300) {
         setPrinter((prev) => ({ ...prev, dpi: 300 }));
       }
+      await puquBleClient.setPaperType(mapGapTypeToPuquPaperType(printer.gapType)).catch(() => {});
       toast(`已连接普趣蓝牙打印机：${puquBleClient.deviceName}`, 'success');
     } catch (e) {
       toast((e as Error).message || '连接普趣蓝牙失败', 'error');
@@ -378,7 +379,13 @@ export const PrintPage: React.FC = () => {
               <select
                 className="select select-sm"
                 value={printer.gapType}
-                onChange={(e) => setPrinter((prev) => ({ ...prev, gapType: Number(e.target.value) as 0 | 2 | 3 }))}
+                onChange={(e) => {
+                  const nextGap = Number(e.target.value) as 0 | 2 | 3;
+                  setPrinter((prev) => ({ ...prev, gapType: nextGap }));
+                  if (printer.brand === 'puqu' && puquBleClient.isGattAlive()) {
+                    void puquBleClient.setPaperType(mapGapTypeToPuquPaperType(nextGap)).catch(() => {});
+                  }
+                }}
               >
                 <option value={2}>间隙标签纸</option>
                 <option value={0}>连续纸</option>

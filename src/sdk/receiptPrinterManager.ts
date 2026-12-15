@@ -94,7 +94,8 @@ export async function printReceiptOrder(
 
     const pqDarkness = Math.max(1, Math.min(11, Math.round((settings.darkness / 14) * 10) + 1));
     const pqSpeed = Math.max(1, Math.min(5, Math.round(settings.speed) + 1));
-    await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, 2 /* 连续纸 */).catch(() => {});
+    // 普趣连续小票纸固定使用 paperType = 1
+    await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, 1, { paperFeed: 1 });
 
     const effectiveDpi: 200 | 300 = settings.dpi >= 300 || puquBleClient.point === 300 ? 300 : 200;
     const renderDpi = effectiveDpi === 300 ? 300 : 203;
@@ -103,7 +104,7 @@ export async function printReceiptOrder(
       feedBottomMm,
     });
 
-    // 超长小票按 1200 px 条带无缝连续发送，避免超出蓝牙设备单帧缓存
+    // 超长小票按 1200 px 条带无缝连续发送，中间分段关闭走纸以免断层，最后一段恢复自动走纸
     const maxSliceH = 1200;
     if (bmp.height <= maxSliceH) {
       await puquBleClient.printBitmap(bmp.rgba, bmp.width, bmp.height, effectiveDpi);
@@ -111,6 +112,11 @@ export async function printReceiptOrder(
       const rowBytes = bmp.width * 4;
       for (let y = 0; y < bmp.height; y += maxSliceH) {
         const sliceH = Math.min(maxSliceH, bmp.height - y);
+        const isLastSlice = y + sliceH >= bmp.height;
+        await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, 1, {
+          paperFeed: isLastSlice ? 1 : 2,
+          temporary: true,
+        });
         const sliceRgba = bmp.rgba.slice(y * rowBytes, (y + sliceH) * rowBytes);
         await puquBleClient.printBitmap(sliceRgba, bmp.width, sliceH, effectiveDpi);
       }
