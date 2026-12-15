@@ -9,11 +9,17 @@ const PUQU_SERVICE_UUIDS: BluetoothServiceUUID[] = [
   0xae3a,
   0xfe01,
   0xff00,
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
 ];
 
-const PUQU_FALLBACK_WRITE_UUIDS = ['ffe1', 'ae01'];
-const PUQU_FALLBACK_NOTIFY_UUIDS = ['ffe2', 'ae02'];
+const PUQU_FALLBACK_WRITE_UUIDS = ['ffe1', 'ae01', '49535343-8841-43f4-a8d4-ecbe34729bb3', 'bef8d6c9'];
+const PUQU_FALLBACK_NOTIFY_UUIDS = ['ffe2', 'ae02', '49535343-1e4d-4bd9-ba61-23c647249616'];
 const DEFAULT_CHUNK_SIZE = 180;
+
+function isGattDisconnectedError(err: unknown): boolean {
+  const msg = String((err as Error)?.message || err || '').toLowerCase();
+  return msg.includes('disconnected') || msg.includes('gatt') || msg.includes('not connected');
+}
 
 export interface PuquDeviceDetails {
   darkness: number; // 1..11 (UI 显示通常为 darkness + 4，即 5..15)
@@ -160,6 +166,25 @@ class PuquWebBluetoothClient {
   private notifyChar: BluetoothRemoteGATTCharacteristic | null = null;
   private chunkSize = DEFAULT_CHUNK_SIZE;
   private listeners = new Set<() => void>();
+  private reconnecting = false;
+
+  private readonly onGattDisconnected = (ev: Event) => {
+    const dev = ev.target as BluetoothDevice | null;
+    if (dev && this.device && dev.id !== this.device.id) return;
+    if (this.reconnecting) return;
+    this.isConnected = false;
+    this.writeChar = null;
+    this.notifyChar = null;
+    this.state = { ...this.state, isConnectErr: true, isReady: false, isNormalPrint: false };
+    this.emit();
+  };
+
+  private readonly onCharacteristicChanged = (ev: Event) => {
+    const target = ev.target as BluetoothRemoteGATTCharacteristic;
+    if (target.value) {
+      this.handlePacket(new Uint8Array(target.value.buffer));
+    }
+  };
 
   public isConnected = false;
   public deviceName = '';
@@ -213,63 +238,73 @@ class PuquWebBluetoothClient {
     return '连接正常';
   }
 
-  public async connect(): Promise<void> {
-    if (!navigator.bluetooth?.requestDevice) {
-      throw new Error('当前浏览器不支持 Web Bluetooth（请使用桌面或 Android Chrome/Edge，且确保站点为 HTTPS）');
+  public isGattAlive(): boolean {
+    return Boolean(this.isConnected && this.device?.gatt?.connected && this.writeChar);
+  }
+
+  private async discoverCharacteristics(server: BluetoothRemoteGATTServer): Promise<{
+    writeChar: BluetoothRemoteGATTCharacteristic;
+    notifyChar: BluetoothRemoteGATTCharacteristic | null;
+  }> {
+    let services: BluetoothRemoteGATTService[] = [];
+    try {
+      services = await server.getPrimaryServices();
+    } catch (err) {
+      // 某些打印机批量枚举服务会触发断开或失败，若仍连接则按常见服务 UUID 逐个探测
+      if (!server.connected || typeof server.getPrimaryService !== 'function') {
+        throw err;
+      }
     }
 
-    const device = await navigator.bluetooth.requestDevice({
-      acceptAllDevices: true,
-      optionalServices: PUQU_SERVICE_UUIDS,
-    });
-
-    if (this.device && this.device.id !== device.id && this.device.gatt?.connected) {
-      this.device.gatt.disconnect();
-    }
-
-    this.device = device;
-    this.deviceId = device.id;
-    this.deviceName = device.name || '普趣蓝牙打印机';
-
-    device.addEventListener('gattserverdisconnected', () => {
-      this.isConnected = false;
-      this.writeChar = null;
-      this.notifyChar = null;
-      this.state = { ...this.state, isConnectErr: true, isReady: false, isNormalPrint: false };
-      this.emit();
-    });
-
-    const server = await device.gatt?.connect();
-    if (!server) {
-      throw new Error('无法建立蓝牙 GATT 连接');
-    }
-
-    const services = await server.getPrimaryServices();
-    if (!services.length) {
-      throw new Error('未发现可用的蓝牙打印机服务');
-    }
-
-    const findService =
-      services.find((srv) => {
-        const u = srv.uuid.toLowerCase();
-        return ['ffe0', 'ae30', '18f0', '49535343', 'ae3a', 'fe01', 'ff00'].some((p) => u.includes(p));
-      }) || services[0];
-
-    let chars = await findService.getCharacteristics();
-    let wChar =
-      chars.find((c) => PUQU_FALLBACK_WRITE_UUIDS.some((p) => c.uuid.toLowerCase().includes(p))) ||
-      chars.find((c) => c.properties.write || c.properties.writeWithoutResponse) ||
-      null;
-
-    if (!wChar) {
-      for (const srv of services) {
-        const list = await srv.getCharacteristics();
-        const candidate = list.find((c) => c.properties.write || c.properties.writeWithoutResponse);
-        if (candidate) {
-          chars = list;
-          wChar = candidate;
-          break;
+    if (services.length === 0 && typeof server.getPrimaryService === 'function') {
+      for (const uuid of PUQU_SERVICE_UUIDS) {
+        if (!server.connected) break;
+        try {
+          const srv = await server.getPrimaryService(uuid);
+          if (srv) services.push(srv);
+        } catch {
+          // ignore unsupported uuid
         }
+      }
+    }
+
+    if (!services.length) {
+      throw new Error(
+        server.connected
+          ? '未发现可用的蓝牙打印机服务（请确认选择的是支持 BLE 打印的普趣打印机设备）'
+          : 'GATT Server is disconnected',
+      );
+    }
+
+    const preferredPrefixes = ['ffe0', 'ae30', '18f0', '49535343', 'ae3a', 'fe01', 'ff00', 'e7810a71'];
+    const orderedServices = [
+      ...services.filter((srv) => preferredPrefixes.some((p) => srv.uuid.toLowerCase().includes(p))),
+      ...services.filter((srv) => !preferredPrefixes.some((p) => srv.uuid.toLowerCase().includes(p))),
+    ];
+
+    let chars: BluetoothRemoteGATTCharacteristic[] = [];
+    let wChar: BluetoothRemoteGATTCharacteristic | null = null;
+    for (const srv of orderedServices) {
+      if (!server.connected) {
+        throw new Error('GATT Server is disconnected');
+      }
+      let list: BluetoothRemoteGATTCharacteristic[] = [];
+      try {
+        list = await srv.getCharacteristics();
+      } catch (err) {
+        if (!server.connected || isGattDisconnectedError(err)) {
+          throw err;
+        }
+        continue;
+      }
+      const preferredWrite =
+        list.find((c) => PUQU_FALLBACK_WRITE_UUIDS.some((p) => c.uuid.toLowerCase().includes(p))) ||
+        list.find((c) => c.properties.write || c.properties.writeWithoutResponse) ||
+        null;
+      if (preferredWrite) {
+        chars = list;
+        wChar = preferredWrite;
+        break;
       }
     }
 
@@ -282,32 +317,138 @@ class PuquWebBluetoothClient {
       chars.find((c) => c.properties.notify || c.properties.indicate) ||
       null;
 
-    this.writeChar = wChar;
-    this.notifyChar = nChar;
-    this.isConnected = true;
-    this.chunkSize = DEFAULT_CHUNK_SIZE;
-    this.state = { ...this.state, isConnectErr: false, isNormalPrint: true, isReady: true };
+    return { writeChar: wChar, notifyChar: nChar };
+  }
 
-    if (nChar) {
-      try {
-        await nChar.startNotifications();
-        nChar.addEventListener('characteristicvaluechanged', (ev: Event) => {
-          const target = ev.target as BluetoothRemoteGATTCharacteristic;
-          if (target.value) {
-            this.handlePacket(new Uint8Array(target.value.buffer));
+  private async connectToGattWithRetry(device: BluetoothDevice): Promise<void> {
+    if (!device.gatt) {
+      throw new Error('所选设备不支持 BLE GATT 连接');
+    }
+
+    device.removeEventListener('gattserverdisconnected', this.onGattDisconnected);
+    device.addEventListener('gattserverdisconnected', this.onGattDisconnected);
+
+    const retryDelays = [240, 480, 750];
+    let lastError: unknown = null;
+
+    this.reconnecting = true;
+    try {
+      for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+        try {
+          if (attempt > 0 && device.gatt.connected) {
+            try {
+              device.gatt.disconnect();
+            } catch {
+              // ignore
+            }
+            await this.delay(180);
           }
-        });
+
+          const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
+          if (!server) {
+            throw new Error('无法建立蓝牙 GATT 连接');
+          }
+
+          // 给设备预留链路协商/MTU稳定时间，避免刚连上立刻枚举服务触发 GATT 断开
+          await this.delay(retryDelays[attempt]);
+          if (!server.connected) {
+            throw new Error('GATT Server is disconnected');
+          }
+
+          const { writeChar, notifyChar } = await this.discoverCharacteristics(server);
+          if (!server.connected) {
+            throw new Error('GATT Server is disconnected');
+          }
+
+          if (this.notifyChar && this.notifyChar !== notifyChar) {
+            this.notifyChar.removeEventListener('characteristicvaluechanged', this.onCharacteristicChanged);
+          }
+
+          this.writeChar = writeChar;
+          this.notifyChar = notifyChar;
+          this.isConnected = true;
+          this.chunkSize = DEFAULT_CHUNK_SIZE;
+          this.state = { ...this.state, isConnectErr: false, isNormalPrint: true, isReady: true };
+
+          if (notifyChar) {
+            try {
+              await notifyChar.startNotifications();
+              notifyChar.removeEventListener('characteristicvaluechanged', this.onCharacteristicChanged);
+              notifyChar.addEventListener('characteristicvaluechanged', this.onCharacteristicChanged);
+              await this.delay(60);
+            } catch {
+              // 某些浏览器/设备不支持 notify 时降级继续写入
+            }
+          }
+
+          this.emit();
+          await this.readDeviceDetails().catch(() => {});
+          await this.readDeviceState().catch(() => {});
+          return;
+        } catch (err) {
+          lastError = err;
+          if (!isGattDisconnectedError(err) || attempt === retryDelays.length - 1) {
+            break;
+          }
+        }
+      }
+    } finally {
+      this.reconnecting = false;
+    }
+
+    this.isConnected = false;
+    this.writeChar = null;
+    this.notifyChar = null;
+    this.state = { ...this.state, isConnectErr: true, isReady: false, isNormalPrint: false };
+    this.emit();
+
+    if (isGattDisconnectedError(lastError)) {
+      throw new Error(
+        '普趣蓝牙 GATT 连接建立后立即断开。请检查：① 打印机未被手机 APP/微信或其他程序占用连接；② 若系统蓝牙已配对同名经典蓝牙，请先在系统设置中移除配对再直接在网页内连接；③ 确保打印机未休眠且电量充足后重试。',
+      );
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError || '连接普趣蓝牙失败'));
+  }
+
+  public async ensureConnected(): Promise<void> {
+    if (this.isGattAlive()) return;
+    if (this.device?.gatt) {
+      await this.connectToGattWithRetry(this.device);
+      return;
+    }
+    await this.connect();
+  }
+
+  public async connect(): Promise<void> {
+    if (!navigator.bluetooth?.requestDevice) {
+      throw new Error('当前浏览器不支持 Web Bluetooth（请使用桌面或 Android Chrome/Edge，且确保站点为 HTTPS）');
+    }
+
+    const device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: PUQU_SERVICE_UUIDS,
+    });
+
+    if (this.device && this.device.id !== device.id && this.device.gatt?.connected) {
+      try {
+        this.device.gatt.disconnect();
       } catch {
-        // 某些浏览器/设备不支持 notify 时降级继续写入
+        // ignore
       }
     }
 
-    this.emit();
-    await this.readDeviceDetails().catch(() => {});
-    await this.readDeviceState().catch(() => {});
+    this.device = device;
+    this.deviceId = device.id;
+    this.deviceName = device.name || '普趣蓝牙打印机';
+
+    await this.connectToGattWithRetry(device);
   }
 
   public disconnect(): void {
+    this.reconnecting = false;
+    if (this.notifyChar) {
+      this.notifyChar.removeEventListener('characteristicvaluechanged', this.onCharacteristicChanged);
+    }
     if (this.device?.gatt?.connected) {
       this.device.gatt.disconnect();
     }
@@ -465,6 +606,9 @@ class PuquWebBluetoothClient {
   }
 
   public async printBitmap(rgba: Uint8ClampedArray, width: number, height: number, dpi: 200 | 300): Promise<void> {
+    if (!this.isGattAlive()) {
+      await this.ensureConnected();
+    }
     if (!this.isConnected || !this.writeChar) {
       throw new Error('请先连接普趣蓝牙打印机');
     }

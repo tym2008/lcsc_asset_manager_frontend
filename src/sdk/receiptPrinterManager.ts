@@ -88,8 +88,8 @@ export async function printReceiptOrder(
     if (!isWebBluetoothSupported()) {
       throw new Error('当前浏览器不支持 Web Bluetooth，请切换到 Chrome/Edge 或使用 ESC/POS / 浏览器打印');
     }
-    if (!puquBleClient.isConnected) {
-      await puquBleClient.connect();
+    if (!puquBleClient.isGattAlive()) {
+      await puquBleClient.ensureConnected();
     }
 
     const pqDarkness = Math.max(1, Math.min(11, Math.round((settings.darkness / 14) * 10) + 1));

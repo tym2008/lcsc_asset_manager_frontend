@@ -261,8 +261,8 @@ export async function printLabels(
     if (!isWebBluetoothSupported()) {
       throw new Error('当前浏览器不支持 Web Bluetooth，请切换到 Chrome/Edge 或使用浏览器打印');
     }
-    if (!puquBleClient.isConnected) {
-      await puquBleClient.connect();
+    if (!puquBleClient.isGattAlive()) {
+      await puquBleClient.ensureConnected();
     }
 
     // 映射 0..14 -> 普趣 1..11 浓度，0..4 -> 普趣 1..5 速度

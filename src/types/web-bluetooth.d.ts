@@ -19,6 +19,7 @@ interface BluetoothRemoteGATTCharacteristic extends EventTarget {
 interface BluetoothRemoteGATTService {
   readonly uuid: string;
   getCharacteristics(): Promise<BluetoothRemoteGATTCharacteristic[]>;
+  getCharacteristic?(characteristic: BluetoothServiceUUID): Promise<BluetoothRemoteGATTCharacteristic>;
 }
 
 interface BluetoothRemoteGATTServer {
@@ -26,6 +27,7 @@ interface BluetoothRemoteGATTServer {
   connect(): Promise<BluetoothRemoteGATTServer>;
   disconnect(): void;
   getPrimaryServices(): Promise<BluetoothRemoteGATTService[]>;
+  getPrimaryService?(service: BluetoothServiceUUID): Promise<BluetoothRemoteGATTService>;
 }
 
 interface BluetoothDevice extends EventTarget {
@@ -41,6 +43,7 @@ interface RequestDeviceOptions {
 
 interface Bluetooth {
   requestDevice(options?: RequestDeviceOptions): Promise<BluetoothDevice>;
+  getDevices?(): Promise<BluetoothDevice[]>;
 }
 
 interface Navigator {
