@@ -29,7 +29,8 @@ import {
   PUQU_PAPER_TYPE_OPTIONS,
   puquBleClient,
 } from '../sdk/puquWebBluetooth';
-import { PuquConnectionBox } from '../components/PuquConnectionBox';
+import { PuquBleConnectBar } from '../components/PuquBleConnectBar';
+import { PrintProgressBar } from '../components/PrintProgressBar';
 
 interface PrintPart {
   id: number;
@@ -93,6 +94,7 @@ export const PrintPage: React.FC = () => {
   const [dtpChecking, setDtpChecking] = useState(false);
 
   const [printing, setPrinting] = useState(false);
+  const [printProgress, setPrintProgress] = useState<{ done: number; total: number; detail?: string } | null>(null);
   const [previewIdx, setPreviewIdx] = useState(0);
 
   const checkDtp = useCallback(async () => {
@@ -181,15 +183,20 @@ export const PrintPage: React.FC = () => {
 
   const handlePrint = async (targets: LabelDataItem[]) => {
     if (targets.length === 0) return;
+    const totalCount = targets.reduce((sum, it) => sum + Math.max(1, Math.min(50, Number(it.copies || 1))), 0);
     setPrinting(true);
+    setPrintProgress({ done: 0, total: totalCount, detail: '准备打印...' });
     try {
       await saveLabelConfig(templates, printer);
-      await printLabels(targets, activeTemplate, printer);
-      toast(`已发送 ${targets.length} 张标签到打印机`, 'success');
+      await printLabels(targets, activeTemplate, printer, (done, total, detail) => {
+        setPrintProgress({ done, total, detail });
+      });
+      toast(`已打印 ${totalCount} 张标签`, 'success');
     } catch (e) {
       toast((e as Error).message || '打印失败', 'error');
     } finally {
       setPrinting(false);
+      setPrintProgress(null);
     }
   };
 
@@ -307,14 +314,20 @@ export const PrintPage: React.FC = () => {
           )}
 
           {printer.brand === 'puqu' && (
-            <PuquConnectionBox
-              mode={printer.puquMode || 'usb'}
-              printerName={printer.puquPrinterName || ''}
+            <PuquBleConnectBar
               gapType={printer.gapType}
-              onChangeMode={(nextMode) => setPrinter((prev) => ({ ...prev, puquMode: nextMode }))}
-              onChangePrinterName={(nextName) => setPrinter((prev) => ({ ...prev, puquPrinterName: nextName }))}
               onDetectedDpi={(detectedDpi) => setPrinter((prev) => ({ ...prev, dpi: detectedDpi }))}
             />
+          )}
+
+          {printProgress && (
+            <div style={{ paddingTop: 4 }}>
+              <PrintProgressBar
+                done={printProgress.done}
+                total={printProgress.total}
+                detail={printProgress.detail}
+              />
+            </div>
           )}
 
           {/* Print Parameters: Template, DPI, GapType, Darkness, Speed */}

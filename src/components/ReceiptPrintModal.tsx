@@ -12,6 +12,7 @@ import {
 } from '../sdk/receiptTemplates';
 import { ReceiptPreviewCanvas } from './ReceiptPreviewCanvas';
 import { ReceiptPrinterSettingsPanel } from './ReceiptPrinterSettingsPanel';
+import { PrintProgressBar } from './PrintProgressBar';
 
 interface ReceiptPrintModalProps {
   open: boolean;
@@ -37,6 +38,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   const [selectedIdxMap, setSelectedIdxMap] = useState<Record<number, boolean>>({});
   const [savingConfig, setSavingConfig] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [printProgress, setPrintProgress] = useState<{ done: number; total: number; detail?: string } | null>(null);
   const [confirmingOut, setConfirmingOut] = useState(false);
   const [printed, setPrinted] = useState(false);
 
@@ -89,15 +91,19 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
       return;
     }
     setPrinting(true);
+    setPrintProgress({ done: 0, total: 1, detail: '准备发送小票...' });
     try {
       await saveReceiptConfig(templates, printer);
-      await printReceiptOrder(effectiveOrder, activeTemplate, printer);
+      await printReceiptOrder(effectiveOrder, activeTemplate, printer, (done, total, detail) => {
+        setPrintProgress({ done, total, detail });
+      });
       setPrinted(true);
       toast(`已发送出库小票到打印机（共 ${effectiveOrder.items.length} 项）`, 'success');
     } catch (e) {
       toast((e as Error).message || '打印小票失败', 'error');
     } finally {
       setPrinting(false);
+      setPrintProgress(null);
     }
   };
 
@@ -245,10 +251,18 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
           </div>
         </div>
 
-        <div className="modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <div style={{ fontSize: 12, color: 'var(--text2)' }}>
-            {printed ? '已完成小票发送，可直接确认出库或关闭。' : '支持 50mm 连续小票纸自适应长度输出，可调偏移补偿。'}
-          </div>
+        <div className="modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          {printProgress ? (
+            <PrintProgressBar
+              done={printProgress.done}
+              total={printProgress.total}
+              detail={printProgress.detail}
+            />
+          ) : (
+            <div style={{ fontSize: 12, color: 'var(--text2)' }}>
+              {printed ? '已完成小票发送，可直接确认出库或关闭。' : '支持 50mm 连续小票纸自适应长度输出，可调偏移补偿。'}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
               取消

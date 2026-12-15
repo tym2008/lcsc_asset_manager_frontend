@@ -10,6 +10,7 @@ import { apiGet } from '../api/client';
 import { ReceiptPreviewCanvas } from '../components/ReceiptPreviewCanvas';
 import { ReceiptPrinterSettingsPanel } from '../components/ReceiptPrinterSettingsPanel';
 import { ReceiptTemplateEditor } from '../components/ReceiptTemplateEditor';
+import { PrintProgressBar } from '../components/PrintProgressBar';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { loadReceiptConfig, saveReceiptConfig } from '../sdk/receiptConfigStore';
@@ -53,6 +54,7 @@ export const ReceiptPage: React.FC = () => {
   const [printer, setPrinter] = useState<ReceiptPrinterSettings>({ ...DEFAULT_RECEIPT_PRINTER_SETTINGS });
   const [savingConfig, setSavingConfig] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [printProgress, setPrintProgress] = useState<{ done: number; total: number; detail?: string } | null>(null);
 
   // Outbound logs state
   const [logs, setLogs] = useState<StockOutLogRow[]>([]);
@@ -170,14 +172,18 @@ export const ReceiptPage: React.FC = () => {
 
   const handlePrintOrder = async (order: ReceiptOrderData) => {
     setPrinting(true);
+    setPrintProgress({ done: 0, total: 1, detail: '准备发送小票...' });
     try {
       await saveReceiptConfig(templates, printer);
-      await printReceiptOrder(order, activeTemplate, printer);
+      await printReceiptOrder(order, activeTemplate, printer, (done, total, detail) => {
+        setPrintProgress({ done, total, detail });
+      });
       toast(`已发送出库小票到打印机（共 ${order.items.length} 项）`, 'success');
     } catch (e) {
       toast((e as Error).message || '打印小票失败', 'error');
     } finally {
       setPrinting(false);
+      setPrintProgress(null);
     }
   };
 
@@ -258,6 +264,16 @@ export const ReceiptPage: React.FC = () => {
             </button>
           }
         />
+
+        {printProgress && (
+          <div className="card card-pad" style={{ padding: '10px 14px' }}>
+            <PrintProgressBar
+              done={printProgress.done}
+              total={printProgress.total}
+              detail={printProgress.detail}
+            />
+          </div>
+        )}
       </div>
 
       {activeTab === 'template' ? (

@@ -27,7 +27,8 @@ import {
 } from '../sdk/puquWebBluetooth';
 import { LabelPreviewCanvas } from './LabelPreviewCanvas';
 import { LabelTemplateEditor } from './LabelTemplateEditor';
-import { PuquConnectionBox } from './PuquConnectionBox';
+import { PuquBleConnectBar } from './PuquBleConnectBar';
+import { PrintProgressBar } from './PrintProgressBar';
 
 interface LabelPrintModalProps {
   open: boolean;
@@ -67,7 +68,7 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
 
   // Print & checkout states
   const [printing, setPrinting] = useState(false);
-  const [printProgress, setPrintProgress] = useState('');
+  const [printProgress, setPrintProgress] = useState<{ done: number; total: number; detail?: string } | null>(null);
   const [printedCount, setPrintedCount] = useState(0);
   const [confirmingOut, setConfirmingOut] = useState(false);
 
@@ -94,7 +95,7 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
     if (!open) return;
     setEditingTemplate(false);
     setPrintedCount(0);
-    setPrintProgress('');
+    setPrintProgress(null);
     setPreviewIdx(0);
 
     const nextSel: Record<number, boolean> = {};
@@ -170,21 +171,21 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
       toast('请先勾选至少 1 个需要打印的物料标签', 'warning');
       return;
     }
+    const totalCopies = selectedItems.reduce((sum, it) => sum + Math.max(1, Math.min(50, Number(it.copies || 1))), 0);
     setPrinting(true);
-    setPrintProgress('准备打印...');
+    setPrintProgress({ done: 0, total: totalCopies, detail: '准备打印...' });
     try {
       await saveLabelConfig(templates, printer);
-      await printLabels(selectedItems, activeTemplate, printer, (done, total) => {
-        setPrintProgress(`正在打印 ${done} / ${total}`);
+      await printLabels(selectedItems, activeTemplate, printer, (done, total, detail) => {
+        setPrintProgress({ done, total, detail });
       });
-      const totalCopies = selectedItems.reduce((sum, it) => sum + Math.max(1, it.copies || 1), 0);
       setPrintedCount((prev) => prev + totalCopies);
-      toast(`已发送 ${totalCopies} 张标签到打印机`, 'success');
+      toast(`已打印 ${totalCopies} 张标签`, 'success');
     } catch (e) {
       toast((e as Error).message || '打印失败', 'error');
     } finally {
       setPrinting(false);
-      setPrintProgress('');
+      setPrintProgress(null);
     }
   };
 
@@ -333,12 +334,8 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                 )}
 
                 {printer.brand === 'puqu' && (
-                  <PuquConnectionBox
-                    mode={printer.puquMode || 'usb'}
-                    printerName={printer.puquPrinterName || ''}
+                  <PuquBleConnectBar
                     gapType={printer.gapType}
-                    onChangeMode={(nextMode) => setPrinter((prev) => ({ ...prev, puquMode: nextMode }))}
-                    onChangePrinterName={(nextName) => setPrinter((prev) => ({ ...prev, puquPrinterName: nextName }))}
                     onDetectedDpi={(detectedDpi) => setPrinter((prev) => ({ ...prev, dpi: detectedDpi }))}
                   />
                 )}
@@ -594,14 +591,20 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
         )}
 
         {/* Google Material Dialog Action Bar */}
-        <div className="modal-foot" style={{ justifyContent: 'space-between', alignItems: 'center', marginTop: 16 }}>
-          <div style={{ fontSize: 12, color: 'var(--text2)' }}>
-            {printProgress || (
-              mode === 'checkout'
+        <div className="modal-foot" style={{ justifyContent: 'space-between', alignItems: 'center', marginTop: 16, gap: 12, flexWrap: 'wrap' }}>
+          {printProgress ? (
+            <PrintProgressBar
+              done={printProgress.done}
+              total={printProgress.total}
+              detail={printProgress.detail}
+            />
+          ) : (
+            <div style={{ fontSize: 12, color: 'var(--text2)' }}>
+              {mode === 'checkout'
                 ? '可先打印标签，也可跳过打印直接确认出库'
-                : '支持德佟 DTPWeb、普趣蓝牙 BLE 及系统打印'
-            )}
-          </div>
+                : '支持德佟 DTPWeb、普趣蓝牙 BLE 及系统打印'}
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {mode === 'checkout' ? (

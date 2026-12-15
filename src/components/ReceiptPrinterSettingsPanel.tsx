@@ -14,7 +14,7 @@ import type {
   ReceiptPrinterSettings,
   ReceiptTemplate,
 } from '../sdk/receiptTemplates';
-import { PuquConnectionBox } from './PuquConnectionBox';
+import { PuquBleConnectBar } from './PuquBleConnectBar';
 
 const SPEED_LABELS = ['最慢 (0)', '较慢 (1)', '正常 (2)', '较快 (3)', '最快 (4)'];
 const BAUD_RATES: Array<ReceiptPrinterSettings['serialBaudRate']> = [9600, 19200, 38400, 57600, 115200];
@@ -241,13 +241,10 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
       )}
 
       {printer.brand === 'puqu' && (
-        <PuquConnectionBox
-          mode={printer.puquMode || 'usb'}
-          printerName={printer.puquPrinterName || ''}
+        <PuquBleConnectBar
           gapType={printer.gapType ?? 1}
-          onChangeMode={(nextMode) => onChangePrinter((prev) => ({ ...prev, puquMode: nextMode }))}
-          onChangePrinterName={(nextName) => onChangePrinter((prev) => ({ ...prev, puquPrinterName: nextName }))}
           onDetectedDpi={(detectedDpi) => onChangePrinter((prev) => ({ ...prev, dpi: detectedDpi }))}
+          hintText="普趣蓝牙连续纸（低速分段防溢出，按实际内容长度输出）"
         />
       )}
 

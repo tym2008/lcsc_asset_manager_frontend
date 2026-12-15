@@ -5,12 +5,6 @@ import {
   getDtpInstance,
   openDtpPrinterAsync,
 } from './printerManager';
-import {
-  detectPuquUsbPrinters,
-  getPuquUsbResolution,
-  printPuquUsbImage,
-  puquBtAgentClient,
-} from './puquLocalAgent';
 import { isWebBluetoothSupported, mapGapTypeToPuquPaperType, mapPaperTypeToDtpGapType, puquBleClient } from './puquWebBluetooth';
 import { renderReceiptBitmapData } from './receiptRenderer';
 import type {
@@ -26,6 +20,7 @@ export async function printReceiptOrder(
   order: ReceiptOrderData,
   template: ReceiptTemplate,
   settings: ReceiptPrinterSettings,
+  onProgress?: (printed: number, total: number, detail?: string) => void,
 ): Promise<void> {
   if (!order.items || order.items.length === 0) {
     throw new Error('没有可打印的出库物料明细');
@@ -91,74 +86,16 @@ export async function printReceiptOrder(
   }
 
   if (settings.brand === 'puqu') {
-    const pqMode = settings.puquMode || 'usb';
-    const pqDarkness = Math.max(1, Math.min(11, Math.round((settings.darkness / 14) * 10) + 1));
-    const pqSpeed = Math.max(1, Math.min(5, Math.round(settings.speed) + 1));
-    const pqPaperType = mapGapTypeToPuquPaperType(settings.gapType ?? 1);
-
-    if (pqMode === 'usb') {
-      const detect = await detectPuquUsbPrinters();
-      if (!detect.available) {
-        throw new Error(detect.error || '普趣 USB 本机代理服务不可用');
-      }
-      const targetName =
-        detect.printers.find((p) => p.name === settings.puquPrinterName)?.name ||
-        detect.printers[0]?.name ||
-        settings.puquPrinterName ||
-        '';
-      if (!targetName) {
-        throw new Error('未在普趣本机驱动中找到在线的 USB 打印机');
-      }
-      const resInfo = await getPuquUsbResolution(targetName);
-      const effectiveDpi: 203 | 300 =
-        settings.dpi >= 300 || (resInfo && resInfo.printQuality >= 250) ? 300 : 203;
-      const bmp = await renderReceiptBitmapData(order, template, effectiveDpi, {
-        offsetX,
-        feedBottomMm,
-      });
-      await printPuquUsbImage({
-        printName: targetName,
-        dataUrl: bmp.dataUrl,
-        widthMm: bmp.widthMm,
-        heightMm: bmp.heightMm,
-        widthPx: bmp.width,
-        heightPx: bmp.height,
-        dpi: effectiveDpi,
-        paperType: pqPaperType,
-        darkness: pqDarkness,
-        speed: pqSpeed,
-      });
-      return;
-    }
-
-    if (pqMode === 'bt_agent') {
-      if (!puquBtAgentClient.isConnected) {
-        throw new Error('请先在普趣「蓝牙本机代理」中扫描并连接蓝牙打印机');
-      }
-      await puquBtAgentClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType, 1).catch(() => {});
-      const effectiveDpi: 203 | 300 = settings.dpi >= 300 || puquBtAgentClient.point === 300 ? 300 : 203;
-      const bmp = await renderReceiptBitmapData(order, template, effectiveDpi, {
-        offsetX,
-        feedBottomMm,
-      });
-      await puquBtAgentClient.printImage({
-        dataUrl: bmp.dataUrl,
-        widthMm: bmp.widthMm,
-        heightMm: bmp.heightMm,
-        dpi: effectiveDpi,
-        darkness: pqDarkness,
-        speed: pqSpeed,
-        paperType: pqPaperType,
-      });
-      return;
-    }
-
     if (!isWebBluetoothSupported()) {
-      throw new Error('当前浏览器不支持 Web Bluetooth，请切换到 Chrome/Edge 或改用「USB 本机代理」');
+      throw new Error('当前浏览器不支持 Web Bluetooth，请切换到 Chrome/Edge（HTTPS）或改用其他小票打印机');
     }
     if (!puquBleClient.isGattAlive()) {
       await puquBleClient.ensureConnected();
     }
+
+    const pqDarkness = Math.max(1, Math.min(11, Math.round((settings.darkness / 14) * 10) + 1));
+    const pqSpeed = Math.max(1, Math.min(5, Math.round(settings.speed) + 1));
+    const pqPaperType = mapGapTypeToPuquPaperType(settings.gapType ?? 1);
 
     await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType, { paperFeed: 1 });
 
@@ -169,22 +106,33 @@ export async function printReceiptOrder(
       feedBottomMm,
     });
 
-    // 超长小票按 1200 px 条带无缝连续发送，中间分段关闭走纸以免断层，最后一段恢复自动走纸
+    // 超长小票按 1200 px 条带分段流控发送，避免蓝牙缓冲区溢出
     const maxSliceH = 1200;
+    const totalSlices = Math.max(1, Math.ceil(bmp.height / maxSliceH));
     if (bmp.height <= maxSliceH) {
+      onProgress?.(0, 1, '正在蓝牙发送小票...');
+      await puquBleClient.waitForNextBufferSlot(0);
       await puquBleClient.printBitmap(bmp.rgba, bmp.width, bmp.height, effectiveDpi);
+      await puquBleClient.waitForPrintIdle();
+      onProgress?.(1, 1, '小票打印完成');
     } else {
       const rowBytes = bmp.width * 4;
-      for (let y = 0; y < bmp.height; y += maxSliceH) {
+      for (let sliceIdx = 0; sliceIdx < totalSlices; sliceIdx++) {
+        const y = sliceIdx * maxSliceH;
         const sliceH = Math.min(maxSliceH, bmp.height - y);
-        const isLastSlice = y + sliceH >= bmp.height;
+        const isLastSlice = sliceIdx === totalSlices - 1;
+        await puquBleClient.waitForPrintIdle();
+        onProgress?.(sliceIdx, totalSlices, `正在蓝牙分段发送小票 (${sliceIdx + 1}/${totalSlices})...`);
         await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType, {
           paperFeed: isLastSlice ? 1 : 2,
           temporary: true,
         });
         const sliceRgba = bmp.rgba.slice(y * rowBytes, (y + sliceH) * rowBytes);
         await puquBleClient.printBitmap(sliceRgba, bmp.width, sliceH, effectiveDpi);
+        onProgress?.(sliceIdx + 1, totalSlices, isLastSlice ? '等待输出完成...' : '已送入缓冲区');
       }
+      await puquBleClient.waitForPrintIdle();
+      onProgress?.(totalSlices, totalSlices, '小票打印完成');
     }
     return;
   }
