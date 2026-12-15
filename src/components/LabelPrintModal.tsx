@@ -21,13 +21,13 @@ import {
 } from '../sdk/labelTemplates';
 import { detectDtpWebPrinters, printLabels, type DtpWebPrinterOption } from '../sdk/printerManager';
 import {
-  PUQU_PAPER_TYPE_OPTIONS,
-  isWebBluetoothSupported,
   mapGapTypeToPuquPaperType,
+  PUQU_PAPER_TYPE_OPTIONS,
   puquBleClient,
 } from '../sdk/puquWebBluetooth';
 import { LabelPreviewCanvas } from './LabelPreviewCanvas';
 import { LabelTemplateEditor } from './LabelTemplateEditor';
+import { PuquConnectionBox } from './PuquConnectionBox';
 
 interface LabelPrintModalProps {
   open: boolean;
@@ -59,9 +59,6 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
   const [dtpAvailable, setDtpAvailable] = useState<boolean | null>(null);
   const [dtpPrinters, setDtpPrinters] = useState<DtpWebPrinterOption[]>([]);
   const [dtpChecking, setDtpChecking] = useState(false);
-
-  const [puquVersion, setPuquVersion] = useState(0);
-  const [puquConnecting, setPuquConnecting] = useState(false);
 
   // Selection & copies
   const [selectedMap, setSelectedMap] = useState<Record<number, boolean>>({});
@@ -118,11 +115,6 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
     });
   }, [open, items, checkDtp]);
 
-  // Subscribe to PUQU BLE connection updates
-  useEffect(() => {
-    return puquBleClient.subscribe(() => setPuquVersion((v) => v + 1));
-  }, []);
-
   // Escape key closes modal when idle
   useEffect(() => {
     if (!open) return;
@@ -162,27 +154,6 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
   };
 
   if (!open) return null;
-
-  const handleConnectPuqu = async () => {
-    if (!isWebBluetoothSupported()) {
-      toast('当前浏览器不支持 Web Bluetooth，请使用桌面/Android Chrome 或 Edge（HTTPS）', 'warning');
-      return;
-    }
-    setPuquConnecting(true);
-    try {
-      await puquBleClient.connect();
-      setPuquVersion((v) => v + 1);
-      if (puquBleClient.point === 300) {
-        setPrinter((prev) => ({ ...prev, dpi: 300 }));
-      }
-      await puquBleClient.setPaperType(mapGapTypeToPuquPaperType(printer.gapType)).catch(() => {});
-      toast(`已连接普趣蓝牙打印机：${puquBleClient.deviceName}`, 'success');
-    } catch (e) {
-      toast((e as Error).message || '连接普趣蓝牙失败', 'error');
-    } finally {
-      setPuquConnecting(false);
-    }
-  };
 
   const handleSaveConfig = async () => {
     setSavingConfig(true);
@@ -362,30 +333,14 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                 )}
 
                 {printer.brand === 'puqu' && (
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-v={puquVersion}>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => void handleConnectPuqu()}
-                      disabled={puquConnecting}
-                    >
-                      <Bluetooth size={13} /> {puquConnecting ? '正在搜索配对...' : puquBleClient.isConnected ? '切换蓝牙设备' : '连接普趣蓝牙'}
-                    </button>
-                    {puquBleClient.isConnected ? (
-                      <>
-                        <span className="badge badge-green">
-                          {puquBleClient.deviceName} · {puquBleClient.point}dpi · {puquBleClient.getStatusText()}
-                        </span>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => puquBleClient.disconnect()}>
-                          断开
-                        </button>
-                      </>
-                    ) : (
-                      <span className="badge badge-gray">
-                        {isWebBluetoothSupported() ? '未连接（点击左侧配对）' : '当前浏览器不支持蓝牙'}
-                      </span>
-                    )}
-                  </div>
+                  <PuquConnectionBox
+                    mode={printer.puquMode || 'usb'}
+                    printerName={printer.puquPrinterName || ''}
+                    gapType={printer.gapType}
+                    onChangeMode={(nextMode) => setPrinter((prev) => ({ ...prev, puquMode: nextMode }))}
+                    onChangePrinterName={(nextName) => setPrinter((prev) => ({ ...prev, puquPrinterName: nextName }))}
+                    onDetectedDpi={(detectedDpi) => setPrinter((prev) => ({ ...prev, dpi: detectedDpi }))}
+                  />
                 )}
 
                 {printer.brand === 'browser' && (

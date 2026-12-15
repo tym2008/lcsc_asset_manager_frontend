@@ -1,3 +1,5 @@
+import type { PuquConnectMode } from './puquLocalAgent';
+
 export type PrinterBrand = 'dtpweb' | 'puqu' | 'browser';
 export type LabelDpi = 203 | 300;
 export type QtySource = 'op' | 'stock' | 'both';
@@ -43,6 +45,8 @@ export interface LabelTemplate {
 export interface PrinterSettings {
   brand: PrinterBrand;
   printerName: string; // 德佟打印助手打印机名称
+  puquMode?: PuquConnectMode; // 'usb'(默认) | 'bt_agent' | 'ble'
+  puquPrinterName?: string; // 普趣本机 USB 代理选中的打印机名称
   dpi: LabelDpi;
   darkness: number; // 0..14（德佟 0..14；普趣自动映射 1..11）
   speed: number; // 0..4（德佟 0..4；普趣自动映射 1..5）
@@ -73,6 +77,8 @@ export interface LabelDataItem {
 export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   brand: 'puqu',
   printerName: '',
+  puquMode: 'usb',
+  puquPrinterName: '',
   dpi: 203,
   darkness: 6,
   speed: 2,

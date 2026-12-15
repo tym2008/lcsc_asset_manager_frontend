@@ -25,11 +25,11 @@ import {
 } from '../sdk/labelTemplates';
 import { detectDtpWebPrinters, printLabels, type DtpWebPrinterOption } from '../sdk/printerManager';
 import {
-  PUQU_PAPER_TYPE_OPTIONS,
-  isWebBluetoothSupported,
   mapGapTypeToPuquPaperType,
+  PUQU_PAPER_TYPE_OPTIONS,
   puquBleClient,
 } from '../sdk/puquWebBluetooth';
+import { PuquConnectionBox } from '../components/PuquConnectionBox';
 
 interface PrintPart {
   id: number;
@@ -91,8 +91,6 @@ export const PrintPage: React.FC = () => {
   const [dtpAvailable, setDtpAvailable] = useState<boolean | null>(null);
   const [dtpPrinters, setDtpPrinters] = useState<DtpWebPrinterOption[]>([]);
   const [dtpChecking, setDtpChecking] = useState(false);
-  const [puquVersion, setPuquVersion] = useState(0);
-  const [puquConnecting, setPuquConnecting] = useState(false);
 
   const [printing, setPrinting] = useState(false);
   const [previewIdx, setPreviewIdx] = useState(0);
@@ -123,7 +121,6 @@ export const PrintPage: React.FC = () => {
         void checkDtp();
       }
     });
-    return puquBleClient.subscribe(() => setPuquVersion((v) => v + 1));
   }, [checkDtp]);
 
   useEffect(() => {
@@ -179,27 +176,6 @@ export const PrintPage: React.FC = () => {
       toast('标签模板与打印机配置已保存', 'success');
     } finally {
       setSavingConfig(false);
-    }
-  };
-
-  const handleConnectPuqu = async () => {
-    if (!isWebBluetoothSupported()) {
-      toast('当前浏览器不支持 Web Bluetooth，请使用 Chrome/Edge（HTTPS）', 'warning');
-      return;
-    }
-    setPuquConnecting(true);
-    try {
-      await puquBleClient.connect();
-      setPuquVersion((v) => v + 1);
-      if (puquBleClient.point === 300) {
-        setPrinter((prev) => ({ ...prev, dpi: 300 }));
-      }
-      await puquBleClient.setPaperType(mapGapTypeToPuquPaperType(printer.gapType)).catch(() => {});
-      toast(`已连接普趣蓝牙打印机：${puquBleClient.deviceName}`, 'success');
-    } catch (e) {
-      toast((e as Error).message || '连接普趣蓝牙失败', 'error');
-    } finally {
-      setPuquConnecting(false);
     }
   };
 
@@ -331,25 +307,14 @@ export const PrintPage: React.FC = () => {
           )}
 
           {printer.brand === 'puqu' && (
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-v={puquVersion}>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleConnectPuqu()} disabled={puquConnecting}>
-                <Bluetooth size={13} /> {puquConnecting ? '正在配对...' : puquBleClient.isConnected ? '切换普趣蓝牙设备' : '连接普趣蓝牙打印机'}
-              </button>
-              {puquBleClient.isConnected ? (
-                <>
-                  <span className="badge badge-green">
-                    {puquBleClient.deviceName} · {puquBleClient.point}dpi · {puquBleClient.getStatusText()}
-                  </span>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => puquBleClient.disconnect()}>
-                    断开连接
-                  </button>
-                </>
-              ) : (
-                <span className="badge badge-gray">
-                  {isWebBluetoothSupported() ? '未连接（仅支持 HTTPS / localhost 下的 Chrome / Edge）' : '当前浏览器不支持 Web Bluetooth'}
-                </span>
-              )}
-            </div>
+            <PuquConnectionBox
+              mode={printer.puquMode || 'usb'}
+              printerName={printer.puquPrinterName || ''}
+              gapType={printer.gapType}
+              onChangeMode={(nextMode) => setPrinter((prev) => ({ ...prev, puquMode: nextMode }))}
+              onChangePrinterName={(nextName) => setPrinter((prev) => ({ ...prev, puquPrinterName: nextName }))}
+              onDetectedDpi={(detectedDpi) => setPrinter((prev) => ({ ...prev, dpi: detectedDpi }))}
+            />
           )}
 
           {/* Print Parameters: Template, DPI, GapType, Darkness, Speed */}

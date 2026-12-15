@@ -1,4 +1,5 @@
 import type { LabelDpi } from './labelTemplates';
+import type { PuquConnectMode } from './puquLocalAgent';
 
 export type ReceiptPrinterBrand =
   | 'dtpweb'
@@ -10,6 +11,8 @@ export type ReceiptPrinterBrand =
 export interface ReceiptPrinterSettings {
   brand: ReceiptPrinterBrand;
   printerName: string;
+  puquMode?: PuquConnectMode;
+  puquPrinterName?: string;
   dpi: LabelDpi; // 203 | 300 (普趣/德佟/ESC-POS光栅)
   darkness: number; // 0..14
   speed: number; // 0..4
@@ -84,6 +87,8 @@ export interface ReceiptOrderData {
 export const DEFAULT_RECEIPT_PRINTER_SETTINGS: ReceiptPrinterSettings = {
   brand: 'dtpweb',
   printerName: '',
+  puquMode: 'usb',
+  puquPrinterName: '',
   dpi: 203,
   darkness: 7,
   speed: 2,

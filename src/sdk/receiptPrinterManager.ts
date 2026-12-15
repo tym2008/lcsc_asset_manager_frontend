@@ -5,6 +5,12 @@ import {
   getDtpInstance,
   openDtpPrinterAsync,
 } from './printerManager';
+import {
+  detectPuquUsbPrinters,
+  getPuquUsbResolution,
+  printPuquUsbImage,
+  puquBtAgentClient,
+} from './puquLocalAgent';
 import { isWebBluetoothSupported, mapGapTypeToPuquPaperType, mapPaperTypeToDtpGapType, puquBleClient } from './puquWebBluetooth';
 import { renderReceiptBitmapData } from './receiptRenderer';
 import type {
@@ -85,16 +91,75 @@ export async function printReceiptOrder(
   }
 
   if (settings.brand === 'puqu') {
+    const pqMode = settings.puquMode || 'usb';
+    const pqDarkness = Math.max(1, Math.min(11, Math.round((settings.darkness / 14) * 10) + 1));
+    const pqSpeed = Math.max(1, Math.min(5, Math.round(settings.speed) + 1));
+    const pqPaperType = mapGapTypeToPuquPaperType(settings.gapType ?? 1);
+
+    if (pqMode === 'usb') {
+      const detect = await detectPuquUsbPrinters();
+      if (!detect.available) {
+        throw new Error(detect.error || '普趣 USB 本机代理服务不可用');
+      }
+      const targetName =
+        detect.printers.find((p) => p.name === settings.puquPrinterName)?.name ||
+        detect.printers[0]?.name ||
+        settings.puquPrinterName ||
+        '';
+      if (!targetName) {
+        throw new Error('未在普趣本机驱动中找到在线的 USB 打印机');
+      }
+      const resInfo = await getPuquUsbResolution(targetName);
+      const effectiveDpi: 203 | 300 =
+        settings.dpi >= 300 || (resInfo && resInfo.printQuality >= 250) ? 300 : 203;
+      const bmp = await renderReceiptBitmapData(order, template, effectiveDpi, {
+        offsetX,
+        feedBottomMm,
+      });
+      await printPuquUsbImage({
+        printName: targetName,
+        dataUrl: bmp.dataUrl,
+        widthMm: bmp.widthMm,
+        heightMm: bmp.heightMm,
+        widthPx: bmp.width,
+        heightPx: bmp.height,
+        dpi: effectiveDpi,
+        paperType: pqPaperType,
+        darkness: pqDarkness,
+        speed: pqSpeed,
+      });
+      return;
+    }
+
+    if (pqMode === 'bt_agent') {
+      if (!puquBtAgentClient.isConnected) {
+        throw new Error('请先在普趣「蓝牙本机代理」中扫描并连接蓝牙打印机');
+      }
+      await puquBtAgentClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType, 1).catch(() => {});
+      const effectiveDpi: 203 | 300 = settings.dpi >= 300 || puquBtAgentClient.point === 300 ? 300 : 203;
+      const bmp = await renderReceiptBitmapData(order, template, effectiveDpi, {
+        offsetX,
+        feedBottomMm,
+      });
+      await puquBtAgentClient.printImage({
+        dataUrl: bmp.dataUrl,
+        widthMm: bmp.widthMm,
+        heightMm: bmp.heightMm,
+        dpi: effectiveDpi,
+        darkness: pqDarkness,
+        speed: pqSpeed,
+        paperType: pqPaperType,
+      });
+      return;
+    }
+
     if (!isWebBluetoothSupported()) {
-      throw new Error('当前浏览器不支持 Web Bluetooth，请切换到 Chrome/Edge 或使用 ESC/POS / 浏览器打印');
+      throw new Error('当前浏览器不支持 Web Bluetooth，请切换到 Chrome/Edge 或改用「USB 本机代理」');
     }
     if (!puquBleClient.isGattAlive()) {
       await puquBleClient.ensureConnected();
     }
 
-    const pqDarkness = Math.max(1, Math.min(11, Math.round((settings.darkness / 14) * 10) + 1));
-    const pqSpeed = Math.max(1, Math.min(5, Math.round(settings.speed) + 1));
-    const pqPaperType = mapGapTypeToPuquPaperType(settings.gapType ?? 1);
     await puquBleClient.setDeviceDetails(pqDarkness, pqSpeed, pqPaperType, { paperFeed: 1 });
 
     const effectiveDpi: 200 | 300 = settings.dpi >= 300 || puquBleClient.point === 300 ? 300 : 200;

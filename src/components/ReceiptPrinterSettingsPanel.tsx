@@ -5,9 +5,8 @@ import { escposClient, isWebSerialSupported, isWebUsbSupported } from '../sdk/es
 import type { LabelDpi } from '../sdk/labelTemplates';
 import { detectDtpWebPrinters, type DtpWebPrinterOption } from '../sdk/printerManager';
 import {
-  PUQU_PAPER_TYPE_OPTIONS,
-  isWebBluetoothSupported,
   mapGapTypeToPuquPaperType,
+  PUQU_PAPER_TYPE_OPTIONS,
   puquBleClient,
 } from '../sdk/puquWebBluetooth';
 import type {
@@ -15,6 +14,7 @@ import type {
   ReceiptPrinterSettings,
   ReceiptTemplate,
 } from '../sdk/receiptTemplates';
+import { PuquConnectionBox } from './PuquConnectionBox';
 
 const SPEED_LABELS = ['最慢 (0)', '较慢 (1)', '正常 (2)', '较快 (3)', '最快 (4)'];
 const BAUD_RATES: Array<ReceiptPrinterSettings['serialBaudRate']> = [9600, 19200, 38400, 57600, 115200];
@@ -40,7 +40,6 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
   const [dtpAvailable, setDtpAvailable] = useState<boolean | null>(null);
   const [dtpPrinters, setDtpPrinters] = useState<DtpWebPrinterOption[]>([]);
   const [dtpChecking, setDtpChecking] = useState(false);
-  const [puquConnecting, setPuquConnecting] = useState(false);
   const [escposConnecting, setEscposConnecting] = useState(false);
   const [, setTransportTick] = useState(0);
 
@@ -63,37 +62,15 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
   };
 
   useEffect(() => {
-    const u1 = puquBleClient.subscribe(() => setTransportTick((v) => v + 1));
     const u2 = escposClient.subscribe(() => setTransportTick((v) => v + 1));
     if (printer.brand === 'dtpweb') {
       void checkDtp();
     }
     return () => {
-      u1();
       u2();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const handleConnectPuqu = async () => {
-    if (!isWebBluetoothSupported()) {
-      toast('当前浏览器不支持 Web Bluetooth，请使用 Chrome / Edge（HTTPS）', 'warning');
-      return;
-    }
-    setPuquConnecting(true);
-    try {
-      await puquBleClient.connect();
-      if (puquBleClient.point === 300) {
-        onChangePrinter((prev) => ({ ...prev, dpi: 300 }));
-      }
-      await puquBleClient.setPaperType(mapGapTypeToPuquPaperType(printer.gapType ?? 1)).catch(() => {});
-      toast(`已连接普趣打印机：${puquBleClient.deviceName}`, 'success');
-    } catch (e) {
-      toast((e as Error).message || '连接普趣蓝牙失败', 'error');
-    } finally {
-      setPuquConnecting(false);
-    }
-  };
 
   const handleConnectUsb = async () => {
     if (!isWebUsbSupported()) {
@@ -264,26 +241,14 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
       )}
 
       {printer.brand === 'puqu' && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => void handleConnectPuqu()}
-            disabled={puquConnecting}
-          >
-            <Bluetooth size={12} /> {puquConnecting ? '连接中...' : puquBleClient.isConnected ? '切换蓝牙设备' : '连接普趣蓝牙'}
-          </button>
-          {puquBleClient.isConnected && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => puquBleClient.disconnect()}>
-              断开
-            </button>
-          )}
-          <span className="badge badge-gray">
-            {puquBleClient.isConnected
-              ? `${puquBleClient.deviceName} · ${puquBleClient.getStatusText()}（连续纸自适应高度）`
-              : '未连接蓝牙设备'}
-          </span>
-        </div>
+        <PuquConnectionBox
+          mode={printer.puquMode || 'usb'}
+          printerName={printer.puquPrinterName || ''}
+          gapType={printer.gapType ?? 1}
+          onChangeMode={(nextMode) => onChangePrinter((prev) => ({ ...prev, puquMode: nextMode }))}
+          onChangePrinterName={(nextName) => onChangePrinter((prev) => ({ ...prev, puquPrinterName: nextName }))}
+          onDetectedDpi={(detectedDpi) => onChangePrinter((prev) => ({ ...prev, dpi: detectedDpi }))}
+        />
       )}
 
       {/* Common receipt printer parameters */}
