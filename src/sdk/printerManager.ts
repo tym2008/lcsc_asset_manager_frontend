@@ -280,21 +280,23 @@ export async function printLabels(
     const effectiveDpi: 200 | 300 = settings.dpi >= 300 || puquBleClient.point === 300 ? 300 : 200;
     const renderDpi = effectiveDpi === 300 ? 300 : 203;
 
+    let lastSendStartedAt = 0;
     for (let i = 0; i < expanded.length; i++) {
-      if (i >= 2) {
-        onProgress?.(i, expanded.length, '等待打印机处理上一张（缓冲区仅保留下一张）...');
+      if (i > 0) {
+        onProgress?.(i, expanded.length, `节流间隔中，准备发送第 ${i + 1} / ${expanded.length} 张...`);
       }
-      await puquBleClient.waitForNextBufferSlot(i);
+      await puquBleClient.waitForNextBufferSlot(i, lastSendStartedAt, 1700);
       const bmp = await renderLabelBitmapData(expanded[i], template, renderDpi, settings.qtySource, offsetX);
-      onProgress?.(i, expanded.length, `正在蓝牙低速发送第 ${i + 1} / ${expanded.length} 张...`);
+      onProgress?.(i, expanded.length, `正在蓝牙发送第 ${i + 1} / ${expanded.length} 张...`);
+      lastSendStartedAt = Date.now();
       await puquBleClient.printBitmap(bmp.rgba, bmp.width, bmp.height, effectiveDpi);
       onProgress?.(
         i + 1,
         expanded.length,
-        i + 1 < expanded.length ? `第 ${i + 1} 张已送入打印机` : '等待打印机输出最后一张...',
+        i + 1 < expanded.length ? `已发送 ${i + 1} / ${expanded.length} 张` : '正在完成输出...',
       );
     }
-    await puquBleClient.waitForPrintIdle();
+    await puquBleClient.waitForPrintIdle(2500);
     onProgress?.(expanded.length, expanded.length, '打印完成');
     return;
   }

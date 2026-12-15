@@ -14,7 +14,7 @@ const PUQU_SERVICE_UUIDS: BluetoothServiceUUID[] = [
 
 const PUQU_FALLBACK_WRITE_UUIDS = ['ffe1', 'ae01', '49535343-8841-43f4-a8d4-ecbe34729bb3', 'bef8d6c9'];
 const PUQU_FALLBACK_NOTIFY_UUIDS = ['ffe2', 'ae02', '49535343-1e4d-4bd9-ba61-23c647249616'];
-const DEFAULT_CHUNK_SIZE = 80;
+const DEFAULT_CHUNK_SIZE = 120;
 
 function isGattDisconnectedError(err: unknown): boolean {
   const msg = String((err as Error)?.message || err || '').toLowerCase();
@@ -195,7 +195,6 @@ class PuquWebBluetoothClient {
   private chunkSize = DEFAULT_CHUNK_SIZE;
   private listeners = new Set<() => void>();
   private reconnecting = false;
-  private lastStatusPacketAt = 0;
 
   private readonly onGattDisconnected = (ev: Event) => {
     const dev = ev.target as BluetoothDevice | null;
@@ -514,7 +513,6 @@ class PuquWebBluetoothClient {
         isPrintError
       );
       const isReady = isNormalPrint && !isPrinting && !isWaiting;
-      this.lastStatusPacketAt = Date.now();
       this.state = {
         isConnectErr: false,
         isLackOfPaper,
@@ -556,18 +554,10 @@ class PuquWebBluetoothClient {
     await new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  private usesWriteWithResponse(): boolean {
-    return Boolean(
-      this.writeChar?.properties.write && typeof this.writeChar.writeValueWithResponse === 'function',
-    );
-  }
-
   private async writeChunk(chunk: Uint8Array): Promise<void> {
     if (!this.writeChar) throw new Error('普趣蓝牙打印机未连接');
     const buf = chunk.slice().buffer;
-    if (this.usesWriteWithResponse()) {
-      await this.writeChar.writeValueWithResponse(buf);
-    } else if (typeof this.writeChar.writeValueWithoutResponse === 'function') {
+    if (this.writeChar.properties.writeWithoutResponse && typeof this.writeChar.writeValueWithoutResponse === 'function') {
       await this.writeChar.writeValueWithoutResponse(buf);
     } else {
       await this.writeChar.writeValueWithResponse(buf);
@@ -576,19 +566,18 @@ class PuquWebBluetoothClient {
 
   private async writePacket(data: number[] | Uint8Array): Promise<void> {
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-    const chunkDelayMs = this.usesWriteWithResponse() ? 22 : 35;
     for (let offset = 0; offset < bytes.length; offset += this.chunkSize) {
       const slice = bytes.slice(offset, offset + this.chunkSize);
       try {
         await this.writeChunk(slice);
       } catch (err) {
         if (this.chunkSize > 20) {
-          // MTU 较小的设备回退到 20 字节分包并进一步降速
+          // MTU 较小的设备回退到 20 字节分包
           const prevChunkSize = this.chunkSize;
           this.chunkSize = 20;
           for (let sub = offset; sub < Math.min(offset + prevChunkSize, bytes.length); sub += 20) {
             await this.writeChunk(bytes.slice(sub, sub + 20));
-            await this.delay(28);
+            await this.delay(18);
           }
           offset += prevChunkSize - this.chunkSize;
           continue;
@@ -596,7 +585,7 @@ class PuquWebBluetoothClient {
         throw err;
       }
       if (offset + this.chunkSize < bytes.length) {
-        await this.delay(chunkDelayMs);
+        await this.delay(12);
       }
     }
   }
@@ -662,96 +651,61 @@ class PuquWebBluetoothClient {
     await this.setDeviceDetails(d, s, paperType, { paperFeed: 1, temporary });
   }
 
-  private async waitReady(timeoutMs = 10000, minCacheSize = 25): Promise<void> {
+  private async waitReady(timeoutMs = 8000, minCacheSize = 21): Promise<void> {
     const start = Date.now();
     let lastPoll = 0;
     while (Date.now() - start < timeoutMs) {
       if (!this.isGattAlive()) {
         throw new Error('普趣蓝牙连接已断开');
       }
-      if (Date.now() - lastPoll >= 220) {
+      if (Date.now() - lastPoll >= 180) {
         lastPoll = Date.now();
         await this.readDeviceState().catch(() => {});
-        await this.delay(40);
+        await this.delay(30);
       }
       if (!this.state.isNormalPrint) {
         throw new Error(`打印机状态异常：${this.getStatusText()}`);
       }
       if (!this.notifyChar) return;
       if (!this.state.isWaiting && this.state.cacheSize >= minCacheSize) return;
-      await this.delay(120);
+      await this.delay(90);
     }
     throw new Error('等待打印机缓冲区就绪超时');
   }
 
   /**
-   * 批量打印流控：保证打印机缓冲区内最多只有“下一张待打印标签”，避免一股脑下发导致溢出。
-   * sentCountBeforeCurrent = 0: 等待打印机完全空闲
-   * sentCountBeforeCurrent = 1: 允许预发送第 2 张（1 张在打印 + 1 张在缓冲区）
-   * sentCountBeforeCurrent >= 2: 必须等待前面已完成页数追上 sentCountBeforeCurrent - 1（或打印机回到空闲）且缓存充裕
+   * 批量打印节流：打印机可同时缓冲 2~3 张，保持每 1.7 秒（1.5~2s 区间）发送一张，
+   * 同时检测 cacheSize 确保缓冲区未满后再送入下一张。
    */
-  public async waitForNextBufferSlot(sentCountBeforeCurrent: number, timeoutMs = 25000): Promise<void> {
+  public async waitForNextBufferSlot(
+    sentCountBeforeCurrent: number,
+    lastSendStartedAt = 0,
+    minIntervalMs = 1700,
+  ): Promise<void> {
     if (!this.isGattAlive()) {
       await this.ensureConnected();
     }
-    if (!this.notifyChar) {
-      // 无状态通知特征值时退化为保守固定节流等待，避免连续下发溢出
-      await this.delay(sentCountBeforeCurrent === 0 ? 150 : 1800);
-      return;
+    if (sentCountBeforeCurrent > 0 && lastSendStartedAt > 0) {
+      const waitMs = minIntervalMs - (Date.now() - lastSendStartedAt);
+      if (waitMs > 0) {
+        await this.delay(waitMs);
+      }
     }
-
-    const start = Date.now();
-    let lastPoll = 0;
-    const minRequiredDone = Math.max(0, sentCountBeforeCurrent - 1);
-    while (Date.now() - start < timeoutMs) {
-      if (!this.isGattAlive()) {
-        throw new Error('普趣蓝牙连接已断开');
-      }
-      if (Date.now() - lastPoll >= 220) {
-        lastPoll = Date.now();
-        await this.readDeviceState().catch(() => {});
-        await this.delay(45);
-      }
-      if (!this.state.isNormalPrint) {
-        throw new Error(`打印机状态异常：${this.getStatusText()}`);
-      }
-
-      const bufferHealthy = !this.state.isWaiting && !this.state.isBusy && this.state.cacheSize >= 45;
-      if (!bufferHealthy) {
-        await this.delay(140);
-        continue;
-      }
-
-      if (sentCountBeforeCurrent === 0) {
-        if (!this.state.isPrinting) return;
-      } else if (sentCountBeforeCurrent === 1) {
-        if (Date.now() - this.lastStatusPacketAt <= 1200) return;
-      } else {
-        // 已有 >=2 张进入打印机，只有当至少 (sent - 1) 张已完成或打印机已空闲时才放行下一张
-        if (!this.state.isPrinting || this.state.processedPages >= minRequiredDone) {
-          return;
-        }
-      }
-      await this.delay(140);
-    }
-    throw new Error('等待打印机处理完上一张标签超时，为防止缓冲区溢出已暂停发送');
+    if (!this.notifyChar) return;
+    await this.waitReady(12000, 21);
   }
 
-  /** 等待批量打印的最后缓冲任务执行完成 */
-  public async waitForPrintIdle(timeoutMs = 15000): Promise<void> {
-    if (!this.isGattAlive()) return;
-    if (!this.notifyChar) {
-      await this.delay(900);
-      return;
-    }
+  /** 等待批量打印的最后缓冲任务执行完成（短等待，避免最后阻塞过久） */
+  public async waitForPrintIdle(timeoutMs = 3000): Promise<void> {
+    if (!this.isGattAlive() || !this.notifyChar) return;
     const start = Date.now();
     let lastPoll = 0;
     while (Date.now() - start < timeoutMs) {
       if (!this.isGattAlive()) return;
-      if (Date.now() - lastPoll >= 240) {
+      if (Date.now() - lastPoll >= 220) {
         lastPoll = Date.now();
         await this.readDeviceState().catch(() => {});
-        await this.delay(45);
+        await this.delay(30);
       }
       if (!this.state.isNormalPrint) {
         throw new Error(`打印机状态异常：${this.getStatusText()}`);
@@ -759,7 +713,7 @@ class PuquWebBluetoothClient {
       if (!this.state.isPrinting && !this.state.isWaiting) {
         return;
       }
-      await this.delay(150);
+      await this.delay(120);
     }
   }
 
@@ -772,7 +726,7 @@ class PuquWebBluetoothClient {
     }
 
     await this.readDeviceState().catch(() => {});
-    await this.delay(40);
+    await this.delay(20);
     await this.waitReady();
 
     const padded = padBitmapWidthTo8(rgba, width, height);
@@ -792,9 +746,9 @@ class PuquWebBluetoothClient {
     ];
 
     await this.writePacket(header);
-    await this.delay(15);
+    await this.delay(8);
     await this.writePacket(compressed);
-    await this.delay(80);
+    await this.delay(20);
   }
 }
 
