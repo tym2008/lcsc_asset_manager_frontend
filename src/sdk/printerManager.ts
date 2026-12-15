@@ -280,12 +280,13 @@ export async function printLabels(
     const effectiveDpi: 200 | 300 = settings.dpi >= 300 || puquBleClient.point === 300 ? 300 : 200;
     const renderDpi = effectiveDpi === 300 ? 300 : 203;
 
+    const intervalMs = Math.max(0, Math.min(10000, Math.round(Number(settings.bleIntervalMs ?? 1700))));
     let lastSendStartedAt = 0;
     for (let i = 0; i < expanded.length; i++) {
-      if (i > 0) {
-        onProgress?.(i, expanded.length, `节流间隔中，准备发送第 ${i + 1} / ${expanded.length} 张...`);
+      if (i > 0 && intervalMs > 0) {
+        onProgress?.(i, expanded.length, `节流间隔 (${intervalMs}ms) 中，准备发送第 ${i + 1} / ${expanded.length} 张...`);
       }
-      await puquBleClient.waitForNextBufferSlot(i, lastSendStartedAt, 1700);
+      await puquBleClient.waitForNextBufferSlot(i, lastSendStartedAt, intervalMs);
       const bmp = await renderLabelBitmapData(expanded[i], template, renderDpi, settings.qtySource, offsetX);
       onProgress?.(i, expanded.length, `正在蓝牙发送第 ${i + 1} / ${expanded.length} 张...`);
       lastSendStartedAt = Date.now();

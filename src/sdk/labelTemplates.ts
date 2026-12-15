@@ -48,6 +48,7 @@ export interface PrinterSettings {
   speed: number; // 0..4（德佟 0..4；普趣自动映射 1..5）
   gapType: 0 | 1 | 2 | 3 | 4; // 1(或0)=连续纸, 2=间隙纸, 3=黑标纸, 4=黑隙纸
   offsetX: number; // 水平左右偏移量 mm（负值左移，正值右移）
+  bleIntervalMs?: number; // 普趣蓝牙批量打印每张发送间隔 ms (0..10000，默认 1700)
   activeTemplateId: string;
   qtySource: QtySource;
 }
@@ -78,6 +79,7 @@ export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   speed: 2,
   gapType: 3,
   offsetX: 0,
+  bleIntervalMs: 1700,
   activeTemplateId: 'tpl_40x30',
   qtySource: 'op',
 };

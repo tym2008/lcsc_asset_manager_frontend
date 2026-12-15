@@ -442,6 +442,53 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                       ))}
                     </select>
                   </div>
+                  {printer.brand === 'puqu' && (
+                    <div className="form-field">
+                      <label className="form-label">蓝牙发送间隔 (ms)</label>
+                      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            setPrinter((prev) => ({
+                              ...prev,
+                              bleIntervalMs: Math.max(0, (Number(prev.bleIntervalMs ?? 1700) || 0) - 200),
+                            }))
+                          }
+                        >
+                          -200
+                        </button>
+                        <input
+                          type="number"
+                          className="input input-sm mono"
+                          style={{ textAlign: 'center' }}
+                          step={100}
+                          min={0}
+                          max={10000}
+                          value={printer.bleIntervalMs ?? 1700}
+                          onChange={(e) => {
+                            const raw = Number(e.target.value);
+                            setPrinter((prev) => ({
+                              ...prev,
+                              bleIntervalMs: Number.isFinite(raw) ? Math.max(0, Math.min(10000, Math.round(raw))) : 0,
+                            }));
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            setPrinter((prev) => ({
+                              ...prev,
+                              bleIntervalMs: Math.min(10000, (Number(prev.bleIntervalMs ?? 1700) || 0) + 200),
+                            }))
+                          }
+                        >
+                          +200
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
