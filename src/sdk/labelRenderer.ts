@@ -134,7 +134,8 @@ export async function renderLabelToCanvas(
     const dy = Math.round(template.dividerY * pxPerMm);
     const visibleXs = template.elements.filter((el) => el.visible).map((el) => el.x);
     const minElX = visibleXs.length > 0 ? Math.min(...visibleXs) : 0.8;
-    const padX = Math.max(2, Math.round((minElX >= 3 ? minElX : 0.8) * pxPerMm));
+    const padXMm = !template.showBorder ? minElX : minElX >= 3 ? minElX : 0.8;
+    const padX = Math.max(2, Math.round(padXMm * pxPerMm));
     ctx.lineWidth = lineThick;
     ctx.beginPath();
     ctx.moveTo(padX, dy);

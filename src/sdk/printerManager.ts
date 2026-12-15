@@ -205,7 +205,7 @@ export async function printLabels(
         if (template.showDivider && template.dividerY > 0 && template.dividerY < template.heightMm) {
           const visibleXs = template.elements.filter((el) => el.visible).map((el) => el.x);
           const minElX = visibleXs.length > 0 ? Math.min(...visibleXs) : 0.8;
-          const padX = minElX >= 3 ? minElX : 0.8;
+          const padX = !template.showBorder ? minElX : minElX >= 3 ? minElX : 0.8;
           api.drawLine({
             x1: padX,
             y1: template.dividerY,

@@ -82,7 +82,7 @@ export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   qtySource: 'op',
 };
 
-export const CURRENT_BUILTIN_LAYOUT_VERSION = 3;
+export const CURRENT_BUILTIN_LAYOUT_VERSION = 4;
 
 export function createBuiltinTemplates(): LabelTemplate[] {
   return [
@@ -116,18 +116,18 @@ export function createBuiltinTemplates(): LabelTemplate[] {
       heightMm: 30,
       showBorder: false,
       showDivider: true,
-      dividerY: 7.4,
+      dividerY: 5.1,
       elements: [
-        { key: 'model', label: '型号', visible: true, prefix: '', x: 4.5, y: 4.5, width: 22.0, height: 2.7, fontSizeMm: 2.1, bold: true, align: 'left' },
-        { key: 'qty', label: '数量', visible: true, prefix: '数量:', x: 26.8, y: 4.5, width: 8.7, height: 2.7, fontSizeMm: 2.0, bold: true, align: 'right' },
-        { key: 'productName', label: '物料名称', visible: true, prefix: '名:', x: 4.5, y: 7.8, width: 31.0, height: 4.5, fontSizeMm: 1.85, bold: false, align: 'left' },
-        { key: 'category', label: '商品类别', visible: true, prefix: '类:', x: 4.5, y: 12.5, width: 31.0, height: 2.5, fontSizeMm: 1.75, bold: false, align: 'left' },
-        { key: 'partNo', label: '商品编号', visible: true, prefix: '编:', x: 4.5, y: 15.4, width: 20.4, height: 2.5, fontSizeMm: 1.8, bold: true, align: 'left' },
-        { key: 'package', label: '封装', visible: true, prefix: '封:', x: 4.5, y: 18.0, width: 20.4, height: 2.4, fontSizeMm: 1.75, bold: false, align: 'left' },
-        { key: 'brand', label: '品牌', visible: true, prefix: '牌:', x: 4.5, y: 20.5, width: 20.4, height: 2.4, fontSizeMm: 1.75, bold: false, align: 'left' },
-        { key: 'location', label: '库位', visible: true, prefix: '位:', x: 4.5, y: 23.0, width: 20.4, height: 2.4, fontSizeMm: 1.65, bold: false, align: 'left' },
-        { key: 'qr', label: '二维码', visible: true, prefix: '', x: 25.5, y: 15.4, width: 10.0, height: 10.0, fontSizeMm: 0, bold: false, align: 'center' },
-        { key: 'remark', label: '备注', visible: false, prefix: '注:', x: 4.5, y: 23.0, width: 20.4, height: 2.4, fontSizeMm: 1.65, bold: false, align: 'left' },
+        { key: 'model', label: '型号', visible: true, prefix: '', x: 1.5, y: 1.5, width: 26.2, height: 3.3, fontSizeMm: 2.6, bold: true, align: 'left' },
+        { key: 'qty', label: '数量', visible: true, prefix: '数量:', x: 28.0, y: 1.6, width: 10.5, height: 3.1, fontSizeMm: 2.4, bold: true, align: 'right' },
+        { key: 'productName', label: '物料名称', visible: true, prefix: '名:', x: 1.5, y: 5.6, width: 37.0, height: 5.4, fontSizeMm: 2.2, bold: false, align: 'left' },
+        { key: 'category', label: '商品类别', visible: true, prefix: '类:', x: 1.5, y: 11.2, width: 37.0, height: 4.5, fontSizeMm: 2.05, bold: false, align: 'left' },
+        { key: 'partNo', label: '商品编号', visible: true, prefix: '编:', x: 1.5, y: 16.0, width: 24.4, height: 3.1, fontSizeMm: 2.2, bold: true, align: 'left' },
+        { key: 'package', label: '封装', visible: true, prefix: '封:', x: 1.5, y: 19.2, width: 24.4, height: 3.0, fontSizeMm: 2.1, bold: false, align: 'left' },
+        { key: 'brand', label: '品牌', visible: true, prefix: '牌:', x: 1.5, y: 22.3, width: 24.4, height: 3.0, fontSizeMm: 2.1, bold: false, align: 'left' },
+        { key: 'location', label: '库位', visible: true, prefix: '位:', x: 1.5, y: 25.4, width: 24.4, height: 3.0, fontSizeMm: 2.0, bold: false, align: 'left' },
+        { key: 'qr', label: '二维码', visible: true, prefix: '', x: 26.5, y: 16.2, width: 12.0, height: 12.0, fontSizeMm: 0, bold: false, align: 'center' },
+        { key: 'remark', label: '备注', visible: false, prefix: '注:', x: 1.5, y: 25.4, width: 24.4, height: 3.0, fontSizeMm: 2.0, bold: false, align: 'left' },
       ],
     },
     {
