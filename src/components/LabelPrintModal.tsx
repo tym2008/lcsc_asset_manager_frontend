@@ -18,6 +18,7 @@ import {
   type LabelTemplate,
   type PrinterBrand,
   type PrinterSettings,
+  type QtySource,
 } from '../sdk/labelTemplates';
 import { detectDtpWebPrinters, printLabels, type DtpWebPrinterOption } from '../sdk/printerManager';
 import {
@@ -36,6 +37,7 @@ interface LabelPrintModalProps {
   title?: string;
   items: LabelDataItem[];
   presetTemplateId?: string;
+  presetQtySource?: QtySource;
   forceNoQr?: boolean;
   forceStatusTagText?: string;
   modeNotice?: string;
@@ -51,6 +53,7 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
   title,
   items,
   presetTemplateId,
+  presetQtySource,
   forceNoQr = false,
   forceStatusTagText,
   modeNotice,
@@ -119,12 +122,16 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
 
     loadLabelConfig().then((cfg) => {
       setTemplates(cfg.templates);
-      setPrinter(cfg.printer);
+      setPrinter(
+        presetQtySource
+          ? { ...cfg.printer, qtySource: presetQtySource }
+          : cfg.printer,
+      );
       if (cfg.printer.brand === 'dtpweb') {
         void checkDtp();
       }
     });
-  }, [open, items, checkDtp, presetTemplateId]);
+  }, [open, items, checkDtp, presetTemplateId, presetQtySource]);
 
   // Escape key closes modal when idle
   useEffect(() => {

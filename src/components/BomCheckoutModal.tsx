@@ -87,12 +87,19 @@ export const BomCheckoutModal: React.FC<BomCheckoutModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setCopies(Math.max(1, Math.min(999, initialCopies || 1)));
-    setLossMode('none');
     setLossValue('5');
     setCheckoutMode(initialMode || 'all_or_nothing');
-    setManualOverrides({});
+    const initOverrides: Record<number, number> = {};
+    items.forEach((it) => {
+      const id = Number(it.id || 0);
+      if (id > 0 && it.total_qty_override !== null && it.total_qty_override !== undefined) {
+        initOverrides[id] = Math.max(0, Number(it.total_qty_override));
+      }
+    });
+    setLossMode(Object.keys(initOverrides).length > 0 ? 'manual' : 'none');
+    setManualOverrides(initOverrides);
     setSearchText('');
-  }, [open, initialCopies, initialMode]);
+  }, [open, initialCopies, initialMode, items]);
 
   const numericLossValue = useMemo(() => {
     if (lossMode === 'none' || lossMode === 'manual') return 0;

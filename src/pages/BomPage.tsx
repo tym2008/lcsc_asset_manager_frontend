@@ -22,6 +22,8 @@ interface BomOverview {
   platforms: Array<{ id: number; name: string }>;
   shortage: { shortage_count: number; total_items: number; shortage_list: Array<Record<string, unknown>> };
   bomVersions: Array<Record<string, unknown>>;
+  bomPage?: number;
+  bomTotalPage?: number;
   viewVersionId: number;
   bomReadonly: boolean;
 }
@@ -48,8 +50,10 @@ export const BomPage: React.FC = () => {
   const [itemQty, setItemQty] = useState('1');
   const [itemDesig, setItemDesig] = useState('');
 
-  // Checkout modal
+  // Checkout & persisted copies / totals
   const [copies, setCopies] = useState('1');
+  const [bomPage, setBomPage] = useState(1);
+  const [totalOverrides, setTotalOverrides] = useState<Record<number, number | null>>({});
   const [checkoutMode, setCheckoutMode] = useState<'all_or_nothing' | 'partial'>('all_or_nothing');
   const [checkoutModal, setCheckoutModal] = useState<{
     open: boolean;
@@ -78,32 +82,106 @@ export const BomPage: React.FC = () => {
     order: ReceiptOrderData | null;
   }>({ open: false, mode: 'print', title: '', order: null });
 
-  const load = useCallback(async (pid = projectId, ver = versionId, flt = filter) => {
+  const syncPersistedQtyFromOverview = useCallback((overview: BomOverview) => {
+    const savedCopies = Math.max(1, Number(overview.selProject?.default_copies || 1));
+    setCopies(String(savedCopies));
+    const map: Record<number, number | null> = {};
+    (overview.selItems || []).forEach((it) => {
+      const id = Number(it.id || 0);
+      if (id > 0) {
+        map[id] =
+          it.total_qty_override !== null && it.total_qty_override !== undefined
+            ? Math.max(0, Number(it.total_qty_override))
+            : null;
+      }
+    });
+    setTotalOverrides(map);
+  }, []);
+
+  const load = useCallback(async (pid = projectId, ver = versionId, flt = filter, pageNum = bomPage) => {
     setLoading(true);
     try {
       const res = await apiGet<BomOverview>('bom.overview', {
         id: pid || undefined,
         bom_ver: ver || undefined,
         filter: flt || undefined,
+        bom_page: pageNum,
       });
       setData(res);
       if (!pid && res.projects?.length > 0) {
         const firstId = Number(res.projects[0].id);
         setProjectId(firstId);
-        const full = await apiGet<BomOverview>('bom.overview', { id: firstId });
+        const full = await apiGet<BomOverview>('bom.overview', { id: firstId, bom_page: 1 });
         setData(full);
         setVersionId(full.viewVersionId || 0);
+        syncPersistedQtyFromOverview(full);
+      } else {
+        syncPersistedQtyFromOverview(res);
       }
     } catch (e) {
       toast((e as Error).message, 'error');
     } finally {
       setLoading(false);
     }
-  }, [projectId, versionId, filter, toast]);
+  }, [projectId, versionId, filter, bomPage, toast, syncPersistedQtyFromOverview]);
 
   useEffect(() => {
-    load(projectId, versionId, filter);
-  }, [projectId, versionId, filter, load]);
+    load(projectId, versionId, filter, bomPage);
+  }, [projectId, versionId, filter, bomPage, load]);
+
+  const fetchAllBomRows = async (): Promise<Array<Record<string, unknown>>> => {
+    if (!projectId) return [];
+    const res = await apiGet<{ items?: Array<Record<string, unknown>> }>('bom.items', {
+      id: projectId,
+      version_id: versionId || undefined,
+      all: 1,
+    });
+    return res.items || [];
+  };
+
+  const getRowTotalQty = (it: Record<string, unknown>, mult: number): number => {
+    const id = Number(it.id || 0);
+    if (id > 0 && Object.prototype.hasOwnProperty.call(totalOverrides, id)) {
+      const ov = totalOverrides[id];
+      if (ov !== null && ov !== undefined) return Math.max(0, ov);
+    }
+    if (it.total_qty_override !== null && it.total_qty_override !== undefined) {
+      return Math.max(0, Number(it.total_qty_override));
+    }
+    const unitQty = Math.max(1, Number(it.qty || 1));
+    return unitQty * mult;
+  };
+
+  const saveCopiesToServer = async (nextCopies: number, resetOverrides = true) => {
+    if (!projectId) return;
+    const clamped = Math.max(1, Math.min(9999, Math.round(nextCopies) || 1));
+    try {
+      await apiPost('bom.save_print_qty', {
+        project_id: projectId,
+        copies: clamped,
+        reset_overrides: resetOverrides ? 1 : 0,
+      });
+      if (resetOverrides) {
+        setTotalOverrides({});
+      }
+    } catch (e) {
+      toast((e as Error).message || '保存套数失败', 'error');
+    }
+  };
+
+  const saveRowTotalToServer = async (itemId: number, totalQty: number | null) => {
+    if (!projectId || itemId <= 0) return;
+    try {
+      await apiPost('bom.save_print_qty', {
+        project_id: projectId,
+        copies: Math.max(1, Number(copies) || 1),
+        item_id: itemId,
+        total_qty: totalQty === null ? '' : Math.max(0, Math.round(totalQty)),
+      });
+    } catch (e) {
+      toast((e as Error).message || '保存总数失败', 'error');
+    }
+  };
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,7 +283,7 @@ export const BomPage: React.FC = () => {
           category: String(partObj.product_type || ''),
           packageName: String(partObj.package || ''),
           brand: String(partObj.brand || ''),
-          qty: bomQty * mult,
+          qty: getRowTotalQty(it, mult),
           stock: Number(partObj.stock ?? it.stock ?? 0),
           location: String(partObj.location || ''),
           remark: String(it.reference || it.remark || ''),
@@ -237,18 +315,12 @@ export const BomPage: React.FC = () => {
 
   const openBomCheckoutModal = async (focus: 'checkout' | 'receipt' | 'label') => {
     if (!projectId) return;
-    let fullItems = data?.selItems || [];
-    if (filter !== '') {
-      try {
-        const full = await apiGet<BomOverview>('bom.overview', {
-          id: projectId,
-          bom_ver: versionId || undefined,
-        });
-        fullItems = full.selItems || [];
-      } catch (e) {
-        toast((e as Error).message || '读取 BOM 完整明细失败', 'error');
-        return;
-      }
+    let fullItems: Array<Record<string, unknown>> = [];
+    try {
+      fullItems = await fetchAllBomRows();
+    } catch (e) {
+      toast((e as Error).message || '读取 BOM 完整明细失败', 'error');
+      return;
     }
     if (fullItems.length === 0) {
       toast('当前 BOM 版本没有可出库明细', 'warning');
@@ -284,15 +356,22 @@ export const BomPage: React.FC = () => {
     return '';
   };
 
-  const handleOpenBomPrintReceipt = (mode: 'print' | 'checkout') => {
+  const handleOpenBomPrintReceipt = async (mode: 'print' | 'checkout') => {
     if (mode === 'checkout') {
       void openBomCheckoutModal('receipt');
       return;
     }
     const mult = Math.max(1, Number(copies) || 1);
-    const labelItems = buildBomLabelItems(data?.selItems || [], mult);
+    let allRows = data?.selItems || [];
+    try {
+      allRows = await fetchAllBomRows();
+    } catch (e) {
+      toast((e as Error).message || '读取完整 BOM 明细失败', 'error');
+      return;
+    }
+    const labelItems = buildBomLabelItems(allRows, mult);
     if (labelItems.length === 0) {
-      toast('当前视图没有已匹配的库存物料可供生成小票，请先绑定物料', 'warning');
+      toast('完整 BOM 中没有已匹配的库存物料可供生成小票，可使用「按BOM打印小票」', 'warning');
       return;
     }
     const receiptItems: ReceiptOrderData['items'] = labelItems.map((it) => ({
@@ -310,8 +389,51 @@ export const BomPage: React.FC = () => {
     setReceiptModal({
       open: true,
       mode: 'print',
-      title: `BOM 出库小票打印 (${labelItems.length} 项)`,
+      title: `BOM 出库小票打印 (${labelItems.length} 项 · ${mult} 套)`,
       order: buildBomReceiptOrder(receiptItems, mult),
+    });
+  };
+
+  /** 按照完整上传 BOM 打印小票（忽略筛选与分页、忽略是否绑定库存；已绑定使用库存信息，未绑定使用 BOM 信息） */
+  const handleOpenBomDirectReceipt = async () => {
+    const mult = Math.max(1, Number(copies) || 1);
+    let allRows = data?.selItems || [];
+    try {
+      allRows = await fetchAllBomRows();
+    } catch (e) {
+      toast((e as Error).message || '读取完整 BOM 明细失败', 'error');
+      return;
+    }
+    if (allRows.length === 0) {
+      toast('当前 BOM 没有可打印的物料条目', 'warning');
+      return;
+    }
+    const directItems = buildBomDirectLabelItems(allRows, mult);
+    const receiptItems: ReceiptOrderData['items'] = directItems.map((it, idx) => {
+      const row = allRows[idx] || {};
+      const partObj = (row.part && typeof row.part === 'object' ? row.part : null) as Record<string, unknown> | null;
+      const isBound = Number(partObj?.id || 0) > 0 && String(row.status || '') !== 'unbound';
+      const baseRemark = it.remark ? it.remark.trim() : '';
+      return {
+        partId: isBound ? it.id : undefined,
+        model: it.model,
+        productName: it.productName,
+        partNo: it.partNo,
+        packageName: it.packageName,
+        brand: it.brand,
+        location: it.location,
+        qty: it.qty,
+        stockAfter: isBound ? Math.max(0, Number(it.stock || 0) - Number(it.qty || 0)) : undefined,
+        remark: isBound ? baseRemark : baseRemark ? `[未匹配] ${baseRemark}` : '[未匹配]',
+      };
+    });
+    const order = buildBomReceiptOrder(receiptItems, mult, '完整BOM清单');
+    order.sourceLabel = `按BOM打印小票 (${mult} 套 · 共 ${receiptItems.length} 项)`;
+    setReceiptModal({
+      open: true,
+      mode: 'print',
+      title: `按 BOM 打印小票 (${receiptItems.length} 项 · ${mult} 套)`,
+      order,
     });
   };
 
@@ -323,7 +445,7 @@ export const BomPage: React.FC = () => {
       const partId = Number(partObj.id || 0);
       const isBoundOrMatched = partId > 0 && String(it.status || '') !== 'unbound';
       const internalId = Number(partObj.internal_id || 0);
-      const bomQty = Math.max(1, Number(it.qty || 1));
+      const totalQty = getRowTotalQty(it, mult);
 
       if (isBoundOrMatched) {
         return {
@@ -336,7 +458,7 @@ export const BomPage: React.FC = () => {
           category: String(partObj.product_type || ''),
           packageName: String(partObj.package || ''),
           brand: String(partObj.brand || ''),
-          qty: bomQty * mult,
+          qty: totalQty,
           stock: Number(partObj.stock ?? it.stock ?? 0),
           location: String(partObj.location || ''),
           remark: String(it.reference || it.remark || ''),
@@ -356,7 +478,7 @@ export const BomPage: React.FC = () => {
         category: String(pendingObj.product_type || partObj.product_type || ''),
         packageName: String(pendingObj.package || partObj.package || ''),
         brand: String(pendingObj.brand || partObj.brand || ''),
-        qty: bomQty * mult,
+        qty: totalQty,
         stock: 0,
         location: String(pendingObj.location || partObj.location || ''),
         remark: String(it.reference || it.remark || ''),
@@ -367,33 +489,47 @@ export const BomPage: React.FC = () => {
     });
   };
 
-  const handleOpenBomPrintAll = () => {
+  const handleOpenBomPrintAll = async () => {
     const mult = Math.max(1, Number(copies) || 1);
-    const labelItems = buildBomLabelItems(data?.selItems || [], mult);
+    let allRows = data?.selItems || [];
+    try {
+      allRows = await fetchAllBomRows();
+    } catch (e) {
+      toast((e as Error).message || '读取完整 BOM 明细失败', 'error');
+      return;
+    }
+    const labelItems = buildBomLabelItems(allRows, mult);
     if (labelItems.length === 0) {
-      toast('当前视图没有已匹配的库存物料可供打印，请先绑定物料或使用「按BOM直打」', 'warning');
+      toast('完整 BOM 中没有已匹配的库存物料可供打印，请先绑定物料或使用「按BOM直打标签」', 'warning');
       return;
     }
     setPrintModal({
       open: true,
       mode: 'print',
-      title: `BOM 物料标签打印 (${labelItems.length} 项)`,
+      title: `BOM 物料标签打印 (${labelItems.length} 项 · ${mult} 套)`,
       items: labelItems,
       directBomMode: false,
     });
   };
 
-  const handleOpenBomDirectPrint = () => {
+  const handleOpenBomDirectPrint = async () => {
     const mult = Math.max(1, Number(copies) || 1);
-    const labelItems = buildBomDirectLabelItems(data?.selItems || [], mult);
+    let allRows = data?.selItems || [];
+    try {
+      allRows = await fetchAllBomRows();
+    } catch (e) {
+      toast((e as Error).message || '读取完整 BOM 明细失败', 'error');
+      return;
+    }
+    const labelItems = buildBomDirectLabelItems(allRows, mult);
     if (labelItems.length === 0) {
-      toast('当前 BOM 视图没有可打印的物料条目', 'warning');
+      toast('当前 BOM 没有可打印的物料条目', 'warning');
       return;
     }
     setPrintModal({
       open: true,
       mode: 'print',
-      title: `按上传 BOM 直接打印标签 (${labelItems.length} 项 · 未匹配无码模板)`,
+      title: `按完整 BOM 直接打印标签 (${labelItems.length} 项 · ${mult} 套 · 未匹配无码模板)`,
       items: labelItems,
       directBomMode: true,
     });
@@ -417,7 +553,7 @@ export const BomPage: React.FC = () => {
             return (
               <div
                 key={pid}
-                onClick={() => { setProjectId(pid); setVersionId(0); setFilter(''); }}
+                onClick={() => { setProjectId(pid); setVersionId(0); setFilter(''); setBomPage(1); }}
                 style={{
                   padding: '8px 10px',
                   borderRadius: 6,
@@ -479,22 +615,31 @@ export const BomPage: React.FC = () => {
                   )}
                   <button
                     className="btn btn-ghost btn-sm"
-                    onClick={handleOpenBomPrintAll}
+                    onClick={() => void handleOpenBomPrintAll()}
+                    title="打印完整 BOM 中所有已匹配物料标签（不受当前筛选和分页限制）"
                   >
                     <Printer size={13} /> 打印标签
                   </button>
                   <button
                     className="btn btn-ghost btn-sm"
-                    onClick={handleOpenBomDirectPrint}
-                    title="直接根据上传的 BOM 打印全部物料（已绑定使用库存信息，未绑定使用 BOM 信息，全部带「未匹配」标记且不印二维码）"
+                    onClick={() => void handleOpenBomDirectPrint()}
+                    title="按完整上传 BOM 打印全部物料标签（已绑定用库存信息，未绑定用 BOM 信息，带「未匹配」标记且无二维码）"
                   >
                     <Printer size={13} /> 按BOM直打标签
                   </button>
                   <button
                     className="btn btn-ghost btn-sm"
-                    onClick={() => handleOpenBomPrintReceipt('print')}
+                    onClick={() => void handleOpenBomPrintReceipt('print')}
+                    title="打印完整 BOM 中已匹配物料的出库小票"
                   >
                     <ReceiptText size={13} /> 打印小票
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void handleOpenBomDirectReceipt()}
+                    title="按照完整上传 BOM 打印全部物料小票（已绑定用库存信息，未绑定用 BOM 信息）"
+                  >
+                    <ReceiptText size={13} /> 按BOM打印小票
                   </button>
                   <button
                     className="btn btn-ghost btn-sm"
@@ -528,13 +673,39 @@ export const BomPage: React.FC = () => {
                   { k: 'not_found', label: `未匹配 (${data.summary.not_found})` },
                   { k: 'unbound', label: `待绑定 (${data.summary.unbound})` },
                 ].map((f) => (
-                  <button key={f.k} className={`tab-btn ${filter === f.k ? 'active' : ''}`} onClick={() => setFilter(f.k)}>
+                  <button key={f.k} className={`tab-btn ${filter === f.k ? 'active' : ''}`} onClick={() => { setFilter(f.k); setBomPage(1); }}>
                     {f.label}
                   </button>
                 ))}
 
-                <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input className="input input-sm mono" style={{ width: 65 }} type="number" min="1" value={copies} onChange={(e) => setCopies(e.target.value)} title="出库套数" />
+                <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 12, color: 'var(--text2)' }}>套数：</span>
+                  <input
+                    className="input input-sm mono"
+                    style={{ width: 68 }}
+                    type="number"
+                    min="1"
+                    max="9999"
+                    value={copies}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCopies(val);
+                      setTotalOverrides({});
+                    }}
+                    onBlur={() => {
+                      const next = Math.max(1, Math.min(9999, Math.round(Number(copies) || 1)));
+                      setCopies(String(next));
+                      void saveCopiesToServer(next, true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const next = Math.max(1, Math.min(9999, Math.round(Number(copies) || 1)));
+                        setCopies(String(next));
+                        void saveCopiesToServer(next, true);
+                      }
+                    }}
+                    title="输入套数后自动计算并保留各物料总数"
+                  />
                   <select className="select select-sm" style={{ width: 120 }} value={checkoutMode} onChange={(e) => setCheckoutMode(e.target.value as typeof checkoutMode)}>
                     <option value="all_or_nothing">严格齐套出库</option>
                     <option value="partial">允许部分出库</option>
@@ -554,6 +725,7 @@ export const BomPage: React.FC = () => {
                       <th>商品编号</th>
                       <th>位号</th>
                       <th>需求数量</th>
+                      <th>总数 ({Math.max(1, Number(copies) || 1)}套)</th>
                       <th>当前库存</th>
                       <th>状态</th>
                       <th style={{ textAlign: 'right' }}>操作</th>
@@ -561,9 +733,9 @@ export const BomPage: React.FC = () => {
                   </thead>
                   <tbody>
                     {loading ? (
-                      <tr><td colSpan={7} style={{ textAlign: 'center', padding: 20 }}>加载中...</td></tr>
+                      <tr><td colSpan={8} style={{ textAlign: 'center', padding: 20 }}>加载中...</td></tr>
                     ) : data.selItems.length === 0 ? (
-                      <tr><td colSpan={7} style={{ textAlign: 'center', padding: 20, color: 'var(--text2)' }}>暂无 BOM 明细</td></tr>
+                      <tr><td colSpan={8} style={{ textAlign: 'center', padding: 20, color: 'var(--text2)' }}>暂无 BOM 明细</td></tr>
                     ) : (
                       data.selItems.map((it) => {
                         const st = String(it.status || '');
@@ -618,6 +790,54 @@ export const BomPage: React.FC = () => {
                             </td>
                             <td style={{ fontSize: 12, color: 'var(--text2)' }}>{refText}</td>
                             <td className="mono">{String(it.qty)}</td>
+                            <td>
+                              {(() => {
+                                const itemId = Number(it.id || 0);
+                                const mult = Math.max(1, Number(copies) || 1);
+                                const computedTotal = getRowTotalQty(it, mult);
+                                const hasCustom =
+                                  (Object.prototype.hasOwnProperty.call(totalOverrides, itemId) && totalOverrides[itemId] !== null) ||
+                                  (it.total_qty_override !== null && it.total_qty_override !== undefined);
+                                return (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      className="input input-sm mono"
+                                      style={{
+                                        width: 78,
+                                        borderColor: hasCustom ? 'var(--accent)' : undefined,
+                                        fontWeight: hasCustom ? 700 : undefined,
+                                      }}
+                                      disabled={data.bomReadonly}
+                                      value={computedTotal}
+                                      onChange={(e) => {
+                                        const raw = e.target.value;
+                                        if (raw === '') {
+                                          setTotalOverrides((prev) => ({ ...prev, [itemId]: null }));
+                                          return;
+                                        }
+                                        const num = Math.max(0, Math.round(Number(raw) || 0));
+                                        setTotalOverrides((prev) => ({ ...prev, [itemId]: num }));
+                                      }}
+                                      onBlur={(e) => {
+                                        const raw = e.target.value;
+                                        const val = raw === '' ? null : Math.max(0, Math.round(Number(raw) || 0));
+                                        void saveRowTotalToServer(itemId, val);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          const raw = (e.target as HTMLInputElement).value;
+                                          const val = raw === '' ? null : Math.max(0, Math.round(Number(raw) || 0));
+                                          void saveRowTotalToServer(itemId, val);
+                                        }
+                                      }}
+                                      title="单套用量 × 套数（可直接微调并持久保留；打印标签与小票时均按此总数输出）"
+                                    />
+                                  </div>
+                                );
+                              })()}
+                            </td>
                             <td className="mono">{String(it.stock ?? 0)}</td>
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
@@ -682,6 +902,33 @@ export const BomPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+
+              {(data.bomTotalPage || 1) > 1 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, fontSize: 12 }}>
+                  <span style={{ color: 'var(--text2)' }}>
+                    当前页显示 {data.selItems.length} 项（按 BOM 打印标签与小票会自动包含完整全部物料）
+                  </span>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={bomPage <= 1}
+                      onClick={() => setBomPage((p) => Math.max(1, p - 1))}
+                    >
+                      上一页
+                    </button>
+                    <span>第 {data.bomPage || bomPage} / {data.bomTotalPage} 页</span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={bomPage >= (data.bomTotalPage || 1)}
+                      onClick={() => setBomPage((p) => p + 1)}
+                    >
+                      下一页
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </>
         )}
@@ -796,6 +1043,7 @@ export const BomPage: React.FC = () => {
         title={printModal.title}
         items={printModal.items}
         presetTemplateId={printModal.directBomMode ? BOM_UNMATCHED_TEMPLATE_ID : undefined}
+        presetQtySource="op"
         forceNoQr={Boolean(printModal.directBomMode)}
         forceStatusTagText={printModal.directBomMode ? '未匹配' : undefined}
         modeNotice={
