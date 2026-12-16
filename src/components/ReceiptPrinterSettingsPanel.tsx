@@ -133,7 +133,11 @@ export const ReceiptPrinterSettingsPanel: React.FC<ReceiptPrinterSettingsPanelPr
               type="button"
               className={`btn btn-sm ${printer.brand === b.id ? 'btn-primary' : 'btn-ghost'}`}
               onClick={() => {
-                onChangePrinter((prev) => ({ ...prev, brand: b.id }));
+                onChangePrinter((prev) => ({
+                  ...prev,
+                  brand: b.id,
+                  dpi: b.id === 'puqu' ? 300 : b.id === 'dtpweb' ? 203 : prev.dpi,
+                }));
                 if (b.id === 'dtpweb') void checkDtp();
               }}
             >

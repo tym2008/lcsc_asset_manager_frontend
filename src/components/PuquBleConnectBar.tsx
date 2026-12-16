@@ -30,9 +30,7 @@ export const PuquBleConnectBar: React.FC<PuquBleConnectBarProps> = ({
       await puquBleClient.connect();
       const targetPaper = mapGapTypeToPuquPaperType(gapType);
       await puquBleClient.setPaperType(targetPaper).catch(() => {});
-      if (puquBleClient.point === 300 || puquBleClient.point === 200) {
-        onDetectedDpi?.(puquBleClient.point === 300 ? 300 : 203);
-      }
+      onDetectedDpi?.(300);
       toast(`已连接普趣蓝牙打印机：${puquBleClient.deviceName}`, 'success');
     } catch (e) {
       toast((e as Error).message || '连接普趣蓝牙打印机失败', 'error');

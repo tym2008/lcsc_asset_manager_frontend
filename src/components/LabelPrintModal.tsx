@@ -352,7 +352,11 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                         type="button"
                         className={`btn btn-sm ${printer.brand === b.id ? 'btn-primary' : 'btn-ghost'}`}
                         onClick={() => {
-                          setPrinter((prev) => ({ ...prev, brand: b.id }));
+                          setPrinter((prev) => ({
+                            ...prev,
+                            brand: b.id,
+                            dpi: b.id === 'puqu' ? 300 : b.id === 'dtpweb' ? 203 : prev.dpi,
+                          }));
                           if (b.id === 'dtpweb') void checkDtp();
                         }}
                       >

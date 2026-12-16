@@ -217,7 +217,7 @@ class PuquWebBluetoothClient {
   public isConnected = false;
   public deviceName = '';
   public deviceId = '';
-  public point: 200 | 300 = 200;
+  public point: 200 | 300 = 300;
   public details: PuquDeviceDetails | null = null;
   public state: PuquPrinterState = {
     isConnectErr: true,
