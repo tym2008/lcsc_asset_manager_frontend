@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Layers, Link2, Play, Plus, Printer, ReceiptText, Trash2, Upload } from 'lucide-react';
+import { Download, Layers, Link2, Pencil, Play, Plus, Printer, ReceiptText, Tag, Trash2, Upload } from 'lucide-react';
 import { apiDownload, apiGet, apiPost, apiUpload } from '../api/client';
 import { BomBindPartModal, type BomBindTargetItem } from '../components/BomBindPartModal';
 import { BomCheckoutModal, type BomCheckoutPlan } from '../components/BomCheckoutModal';
@@ -7,7 +7,7 @@ import { LabelPrintModal } from '../components/LabelPrintModal';
 import { ReceiptPrintModal } from '../components/ReceiptPrintModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { BOM_UNMATCHED_TEMPLATE_ID, type LabelDataItem } from '../sdk/labelTemplates';
+import { BOM_TITLE_TEMPLATE_ID, BOM_UNMATCHED_TEMPLATE_ID, type LabelDataItem } from '../sdk/labelTemplates';
 import type { ReceiptOrderData } from '../sdk/receiptTemplates';
 import { formatPartCode } from '../utils/scanDecoder';
 
@@ -38,10 +38,13 @@ export const BomPage: React.FC = () => {
   const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(true);
 
-  // Create project modal
+  // Create / Edit project modal
   const [projModal, setProjModal] = useState(false);
   const [projName, setProjName] = useState('');
   const [projDesc, setProjDesc] = useState('');
+  const [editProjModal, setEditProjModal] = useState(false);
+  const [editProjName, setEditProjName] = useState('');
+  const [editProjDesc, setEditProjDesc] = useState('');
 
   // Add item modal
   const [itemModal, setItemModal] = useState(false);
@@ -65,14 +68,15 @@ export const BomPage: React.FC = () => {
   // Manual bind modal
   const [bindTarget, setBindTarget] = useState<BomBindTargetItem | null>(null);
 
-  // Label Print Modal (for BOM pre-checkout print + standalone print + direct-BOM unmatched print)
+  // Label Print Modal (for BOM pre-checkout print + standalone print + direct-BOM unmatched print + bag title print)
   const [printModal, setPrintModal] = useState<{
     open: boolean;
     mode: 'checkout' | 'print';
     title: string;
     items: LabelDataItem[];
     directBomMode?: boolean;
-  }>({ open: false, mode: 'print', title: '', items: [], directBomMode: false });
+    titleBagMode?: boolean;
+  }>({ open: false, mode: 'print', title: '', items: [], directBomMode: false, titleBagMode: false });
 
   // Receipt Print Modal (50mm shopping-receipt style outbound list)
   const [receiptModal, setReceiptModal] = useState<{
@@ -196,6 +200,23 @@ export const BomPage: React.FC = () => {
       setProjDesc('');
       setProjectId(res.project_id);
       setVersionId(0);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const handleUpdateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!projectId) return;
+    try {
+      await apiPost('bom.update_project', {
+        project_id: projectId,
+        name: editProjName.trim(),
+        description: editProjDesc.trim(),
+      });
+      toast('BOM 标题与描述已更新', 'success');
+      setEditProjModal(false);
+      load(projectId, versionId, filter, bomPage);
     } catch (err) {
       toast((err as Error).message, 'error');
     }
@@ -532,6 +553,44 @@ export const BomPage: React.FC = () => {
       title: `按完整 BOM 直接打印标签 (${labelItems.length} 项 · ${mult} 套 · 未匹配无码模板)`,
       items: labelItems,
       directBomMode: true,
+      titleBagMode: false,
+    });
+  };
+
+  /** 打印 BOM 标题与描述大袋贴纸 */
+  const handleOpenBomTitlePrint = () => {
+    if (!data?.selProject) return;
+    const mult = Math.max(1, Number(copies) || 1);
+    const bomTitle = String(data.selProject.name || `BOM-${projectId}`).trim();
+    const bomDesc = String(data.selProject.description || '').trim();
+    const curVerObj = (data.bomVersions || []).find((v) => Number(v.id) === Number(data.viewVersionId));
+    const verLabel = curVerObj ? String(curVerObj.version_name || curVerObj.version || '').trim() : '';
+    const summaryText = `共 ${data.totalItems} 项${verLabel ? ' · ' + verLabel : ''}`;
+
+    const item: LabelDataItem = {
+      id: Number(data.selProject.id || projectId),
+      partCode: `BOM-${projectId}`,
+      model: bomTitle,
+      productName: bomDesc || '-',
+      partNo: `BOM-${projectId}`,
+      category: 'BOM 标题贴纸',
+      packageName: verLabel || '-',
+      brand: `${mult} 套`,
+      qty: mult,
+      stock: data.totalItems,
+      location: '',
+      remark: summaryText,
+      mode: 'bom',
+      copies: 1,
+    };
+
+    setPrintModal({
+      open: true,
+      mode: 'print',
+      title: `BOM 大袋标题打印 · ${bomTitle}`,
+      items: [item],
+      directBomMode: false,
+      titleBagMode: true,
     });
   };
 
@@ -594,7 +653,27 @@ export const BomPage: React.FC = () => {
             <div className="card card-pad">
               <div className="page-head" style={{ marginBottom: 10 }}>
                 <div>
-                  <div className="page-title">{String(data.selProject.name)}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div className="page-title">{String(data.selProject.name)}</div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '2px 7px' }}
+                      onClick={() => {
+                        setEditProjName(String(data.selProject?.name || ''));
+                        setEditProjDesc(String(data.selProject?.description || ''));
+                        setEditProjModal(true);
+                      }}
+                      title="编辑 BOM 标题与描述"
+                    >
+                      <Pencil size={12} /> 编辑标题/描述
+                    </button>
+                  </div>
+                  {String(data.selProject.description || '').trim() && (
+                    <div style={{ fontSize: 12, color: 'var(--text2)', marginTop: 2 }}>
+                      描述：{String(data.selProject.description)}
+                    </div>
+                  )}
                   <div className="page-sub">
                     状态：{String(data.selProject.status || 'draft')}
                     {canViewCost() && ` · BOM 预估成本 ¥${Number(data.bomCost?.total_cost || 0).toFixed(2)}`}
@@ -613,6 +692,13 @@ export const BomPage: React.FC = () => {
                       </label>
                     </>
                   )}
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={handleOpenBomTitlePrint}
+                    title="打印 BOM 标题、描述与套数标签，用于大袋外包装粘贴"
+                  >
+                    <Tag size={13} /> 打印标题
+                  </button>
                   <button
                     className="btn btn-ghost btn-sm"
                     onClick={() => void handleOpenBomPrintAll()}
@@ -957,6 +1043,36 @@ export const BomPage: React.FC = () => {
         </div>
       )}
 
+      {/* Edit Project Title / Description Modal */}
+      {editProjModal && (
+        <div className="modal-backdrop" onClick={() => setEditProjModal(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head"><div className="modal-title">编辑 BOM 标题与描述</div></div>
+            <form onSubmit={handleUpdateProject} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="form-field">
+                <label className="form-label">BOM 标题 *</label>
+                <input className="input" required value={editProjName} onChange={(e) => setEditProjName(e.target.value)} />
+              </div>
+              <div className="form-field">
+                <label className="form-label">BOM 描述</label>
+                <textarea
+                  className="input"
+                  rows={3}
+                  style={{ resize: 'vertical' }}
+                  value={editProjDesc}
+                  onChange={(e) => setEditProjDesc(e.target.value)}
+                  placeholder="用于大袋贴纸打印的产品说明/备注..."
+                />
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn btn-ghost" onClick={() => setEditProjModal(false)}>取消</button>
+                <button type="submit" className="btn btn-primary">保存</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Add Item Modal */}
       {itemModal && (
         <div className="modal-backdrop" onClick={() => setItemModal(false)}>
@@ -1042,16 +1158,24 @@ export const BomPage: React.FC = () => {
         mode={printModal.mode}
         title={printModal.title}
         items={printModal.items}
-        presetTemplateId={printModal.directBomMode ? BOM_UNMATCHED_TEMPLATE_ID : undefined}
+        presetTemplateId={
+          printModal.directBomMode
+            ? BOM_UNMATCHED_TEMPLATE_ID
+            : printModal.titleBagMode
+              ? BOM_TITLE_TEMPLATE_ID
+              : undefined
+        }
         presetQtySource="op"
         forceNoQr={Boolean(printModal.directBomMode)}
         forceStatusTagText={printModal.directBomMode ? '未匹配' : undefined}
         modeNotice={
           printModal.directBomMode
             ? '当前为「按上传 BOM 直接打印」模式：忽略是否绑定库存，已绑定项使用库存信息、未绑定项使用 BOM 信息；所有标签使用无二维码模板并统一标注「未匹配」。'
-            : undefined
+            : printModal.titleBagMode
+              ? '当前为「BOM 大袋标题打印」模式：使用大字标题与描述模板，便于装袋后在外袋表面粘贴识别。'
+              : undefined
         }
-        onClose={() => setPrintModal({ open: false, mode: 'print', title: '', items: [], directBomMode: false })}
+        onClose={() => setPrintModal({ open: false, mode: 'print', title: '', items: [], directBomMode: false, titleBagMode: false })}
         onConfirmCheckout={printModal.mode === 'checkout' ? () => executeBomCheckout() : undefined}
       />
 
