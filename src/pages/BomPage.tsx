@@ -7,7 +7,7 @@ import { LabelPrintModal } from '../components/LabelPrintModal';
 import { ReceiptPrintModal } from '../components/ReceiptPrintModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import type { LabelDataItem } from '../sdk/labelTemplates';
+import { BOM_UNMATCHED_TEMPLATE_ID, type LabelDataItem } from '../sdk/labelTemplates';
 import type { ReceiptOrderData } from '../sdk/receiptTemplates';
 import { formatPartCode } from '../utils/scanDecoder';
 
@@ -61,13 +61,14 @@ export const BomPage: React.FC = () => {
   // Manual bind modal
   const [bindTarget, setBindTarget] = useState<BomBindTargetItem | null>(null);
 
-  // Label Print Modal (for BOM pre-checkout print + standalone print)
+  // Label Print Modal (for BOM pre-checkout print + standalone print + direct-BOM unmatched print)
   const [printModal, setPrintModal] = useState<{
     open: boolean;
     mode: 'checkout' | 'print';
     title: string;
     items: LabelDataItem[];
-  }>({ open: false, mode: 'print', title: '', items: [] });
+    directBomMode?: boolean;
+  }>({ open: false, mode: 'print', title: '', items: [], directBomMode: false });
 
   // Receipt Print Modal (50mm shopping-receipt style outbound list)
   const [receiptModal, setReceiptModal] = useState<{
@@ -314,11 +315,63 @@ export const BomPage: React.FC = () => {
     });
   };
 
+  /** 直接根据上传的 BOM 构造打印项：忽略是否绑定库存；已绑定走库存信息，未绑定走 BOM 信息，全部带「未匹配」标记且无二维码 */
+  const buildBomDirectLabelItems = (rows: Array<Record<string, unknown>>, mult = 1): LabelDataItem[] => {
+    return rows.map((it) => {
+      const partObj = (it.part && typeof it.part === 'object' ? it.part : {}) as Record<string, unknown>;
+      const pendingObj = (it.pending && typeof it.pending === 'object' ? it.pending : {}) as Record<string, unknown>;
+      const partId = Number(partObj.id || 0);
+      const isBoundOrMatched = partId > 0 && String(it.status || '') !== 'unbound';
+      const internalId = Number(partObj.internal_id || 0);
+      const bomQty = Math.max(1, Number(it.qty || 1));
+
+      if (isBoundOrMatched) {
+        return {
+          id: partId,
+          internalId,
+          partCode: internalId > 0 ? formatPartCode(internalId) : undefined,
+          model: String(partObj.model || it.model || ''),
+          productName: String(partObj.product_name || partObj.model || it.model || ''),
+          partNo: String(partObj.platform_part_no || it.platform_part_no || ''),
+          category: String(partObj.product_type || ''),
+          packageName: String(partObj.package || ''),
+          brand: String(partObj.brand || ''),
+          qty: bomQty * mult,
+          stock: Number(partObj.stock ?? it.stock ?? 0),
+          location: String(partObj.location || ''),
+          remark: String(it.reference || it.remark || ''),
+          statusTag: '未匹配',
+          mode: 'bom' as const,
+          copies: 1,
+        };
+      }
+
+      const bomModel = String(it.model || pendingObj.model || partObj.model || '');
+      const bomPartNo = String(it.platform_part_no || partObj.platform_part_no || '');
+      return {
+        id: Number(it.id || 0),
+        model: bomModel,
+        productName: String(pendingObj.product_name || partObj.product_name || bomModel),
+        partNo: bomPartNo,
+        category: String(pendingObj.product_type || partObj.product_type || ''),
+        packageName: String(pendingObj.package || partObj.package || ''),
+        brand: String(pendingObj.brand || partObj.brand || ''),
+        qty: bomQty * mult,
+        stock: 0,
+        location: String(pendingObj.location || partObj.location || ''),
+        remark: String(it.reference || it.remark || ''),
+        statusTag: '未匹配',
+        mode: 'bom' as const,
+        copies: 1,
+      };
+    });
+  };
+
   const handleOpenBomPrintAll = () => {
     const mult = Math.max(1, Number(copies) || 1);
     const labelItems = buildBomLabelItems(data?.selItems || [], mult);
     if (labelItems.length === 0) {
-      toast('当前视图没有已匹配的库存物料可供打印，请先绑定物料', 'warning');
+      toast('当前视图没有已匹配的库存物料可供打印，请先绑定物料或使用「按BOM直打」', 'warning');
       return;
     }
     setPrintModal({
@@ -326,6 +379,23 @@ export const BomPage: React.FC = () => {
       mode: 'print',
       title: `BOM 物料标签打印 (${labelItems.length} 项)`,
       items: labelItems,
+      directBomMode: false,
+    });
+  };
+
+  const handleOpenBomDirectPrint = () => {
+    const mult = Math.max(1, Number(copies) || 1);
+    const labelItems = buildBomDirectLabelItems(data?.selItems || [], mult);
+    if (labelItems.length === 0) {
+      toast('当前 BOM 视图没有可打印的物料条目', 'warning');
+      return;
+    }
+    setPrintModal({
+      open: true,
+      mode: 'print',
+      title: `按上传 BOM 直接打印标签 (${labelItems.length} 项 · 未匹配无码模板)`,
+      items: labelItems,
+      directBomMode: true,
     });
   };
 
@@ -412,6 +482,13 @@ export const BomPage: React.FC = () => {
                     onClick={handleOpenBomPrintAll}
                   >
                     <Printer size={13} /> 打印标签
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={handleOpenBomDirectPrint}
+                    title="直接根据上传的 BOM 打印全部物料（已绑定使用库存信息，未绑定使用 BOM 信息，全部带「未匹配」标记且不印二维码）"
+                  >
+                    <Printer size={13} /> 按BOM直打标签
                   </button>
                   <button
                     className="btn btn-ghost btn-sm"
@@ -718,7 +795,15 @@ export const BomPage: React.FC = () => {
         mode={printModal.mode}
         title={printModal.title}
         items={printModal.items}
-        onClose={() => setPrintModal({ open: false, mode: 'print', title: '', items: [] })}
+        presetTemplateId={printModal.directBomMode ? BOM_UNMATCHED_TEMPLATE_ID : undefined}
+        forceNoQr={Boolean(printModal.directBomMode)}
+        forceStatusTagText={printModal.directBomMode ? '未匹配' : undefined}
+        modeNotice={
+          printModal.directBomMode
+            ? '当前为「按上传 BOM 直接打印」模式：忽略是否绑定库存，已绑定项使用库存信息、未绑定项使用 BOM 信息；所有标签使用无二维码模板并统一标注「未匹配」。'
+            : undefined
+        }
+        onClose={() => setPrintModal({ open: false, mode: 'print', title: '', items: [], directBomMode: false })}
         onConfirmCheckout={printModal.mode === 'checkout' ? () => executeBomCheckout() : undefined}
       />
 

@@ -181,6 +181,24 @@ export async function renderLabelToCanvas(
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#000000';
 
+    if (el.key === 'statusTag') {
+      ctx.lineWidth = Math.max(1, Math.round(0.3 * pxPerMm));
+      ctx.strokeRect(xPx, yPx, wPx, hPx);
+      const badgeText = fitEllipsis(ctx, rawText, Math.max(6, wPx - 4));
+      const drawY = yPx + Math.max(1, Math.round((hPx - fontPx) / 2));
+      if (el.align === 'right') {
+        ctx.textAlign = 'right';
+        ctx.fillText(badgeText, xPx + wPx - 2, drawY);
+      } else if (el.align === 'left') {
+        ctx.textAlign = 'left';
+        ctx.fillText(badgeText, xPx + 2, drawY);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(badgeText, xPx + wPx / 2, drawY);
+      }
+      continue;
+    }
+
     const lineStepPx = Math.max(fontPx + 1, Math.round(fontPx * 1.15));
     const maxLines = Math.max(1, Math.floor((hPx + 1) / lineStepPx));
     const lines = wrapTextLines(ctx, rawText, wPx, maxLines);

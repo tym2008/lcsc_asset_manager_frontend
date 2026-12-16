@@ -233,6 +233,15 @@ export async function printLabels(
           }
           const txt = resolveFieldText(el, item, settings.qtySource);
           if (!txt) continue;
+          if (el.key === 'statusTag') {
+            api.drawRectangle({
+              x: el.x,
+              y: el.y,
+              width: el.width,
+              height: el.height,
+              lineWidth: 0.3,
+            });
+          }
           api.drawText({
             text: txt,
             x: el.x,
@@ -242,7 +251,7 @@ export async function printLabels(
             fontHeight: el.fontSizeMm,
             fontStyle: el.bold ? 1 : 0,
             horizontalAlignment: mapAlign(el.align),
-            verticalAlignment: 0,
+            verticalAlignment: el.key === 'statusTag' ? 1 : 0,
             autoReturn: 1,
           });
         }

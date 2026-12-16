@@ -35,6 +35,10 @@ interface LabelPrintModalProps {
   mode: 'checkout' | 'print';
   title?: string;
   items: LabelDataItem[];
+  presetTemplateId?: string;
+  forceNoQr?: boolean;
+  forceStatusTagText?: string;
+  modeNotice?: string;
   onClose: () => void;
   onConfirmCheckout?: () => Promise<void>;
 }
@@ -46,6 +50,10 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
   mode,
   title,
   items,
+  presetTemplateId,
+  forceNoQr = false,
+  forceStatusTagText,
+  modeNotice,
   onClose,
   onConfirmCheckout,
 }) => {
@@ -53,6 +61,7 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
 
   const [templates, setTemplates] = useState<LabelTemplate[]>(() => createBuiltinTemplates());
   const [printer, setPrinter] = useState<PrinterSettings>({ ...DEFAULT_PRINTER_SETTINGS });
+  const [overrideTemplateId, setOverrideTemplateId] = useState<string>(presetTemplateId || '');
   const [editingTemplate, setEditingTemplate] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -94,6 +103,7 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setEditingTemplate(false);
+    setOverrideTemplateId(presetTemplateId || '');
     setPrintedCount(0);
     setPrintProgress(null);
     setPreviewIdx(0);
@@ -114,7 +124,7 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
         void checkDtp();
       }
     });
-  }, [open, items, checkDtp]);
+  }, [open, items, checkDtp, presetTemplateId]);
 
   // Escape key closes modal when idle
   useEffect(() => {
@@ -128,10 +138,46 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, printing, confirmingOut, onClose]);
 
-  const activeTemplate = useMemo(
-    () => templates.find((t) => t.id === printer.activeTemplateId) || templates[0],
-    [templates, printer.activeTemplateId],
-  );
+  const baseTemplate = useMemo(() => {
+    const targetId = overrideTemplateId || printer.activeTemplateId;
+    return templates.find((t) => t.id === targetId) || templates[0];
+  }, [templates, overrideTemplateId, printer.activeTemplateId]);
+
+  const activeTemplate = useMemo(() => {
+    if (!forceNoQr && !forceStatusTagText) return baseTemplate;
+    let nextElements = baseTemplate.elements.map((el) => {
+      if (forceNoQr && el.key === 'qr') {
+        return { ...el, visible: false };
+      }
+      if (forceStatusTagText && el.key === 'statusTag') {
+        return {
+          ...el,
+          visible: true,
+          prefix: el.prefix?.trim() ? el.prefix : forceStatusTagText,
+        };
+      }
+      return el;
+    });
+    if (forceStatusTagText && !nextElements.some((el) => el.key === 'statusTag')) {
+      nextElements = [
+        ...nextElements,
+        {
+          key: 'statusTag',
+          label: '状态标记',
+          visible: true,
+          prefix: forceStatusTagText,
+          x: Math.max(1.2, baseTemplate.widthMm - 10.5),
+          y: 1.2,
+          width: 8.8,
+          height: 3.1,
+          fontSizeMm: 2.0,
+          bold: true,
+          align: 'center',
+        },
+      ];
+    }
+    return { ...baseTemplate, elements: nextElements };
+  }, [baseTemplate, forceNoQr, forceStatusTagText]);
 
   const selectedItems = useMemo(() => {
     return items
@@ -253,10 +299,17 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
         {editingTemplate ? (
           <LabelTemplateEditor
             templates={templates}
-            printer={printer}
+            printer={overrideTemplateId ? { ...printer, activeTemplateId: activeTemplate.id } : printer}
             sampleItem={focusedItem}
             onChangeTemplates={setTemplates}
-            onChangePrinter={setPrinter}
+            onChangePrinter={(next) => {
+              if (overrideTemplateId && next.activeTemplateId !== activeTemplate.id) {
+                setOverrideTemplateId(next.activeTemplateId);
+                setPrinter({ ...next, activeTemplateId: printer.activeTemplateId });
+              } else {
+                setPrinter(next);
+              }
+            }}
             onSaveConfig={handleSaveConfig}
             saving={savingConfig}
             compact
@@ -346,14 +399,36 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({
                   </div>
                 )}
 
+                {modeNotice && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 6,
+                      background: 'var(--accent-dim)',
+                      border: '1px solid var(--accent)',
+                      fontSize: 12,
+                      color: 'var(--text1)',
+                    }}
+                  >
+                    {modeNotice}
+                  </div>
+                )}
+
                 {/* Template, DPI, Darkness, Speed */}
                 <div className="form-grid" style={{ gap: 8 }}>
                   <div className="form-field">
                     <label className="form-label">标签模板尺寸</label>
                     <select
                       className="select select-sm"
-                      value={printer.activeTemplateId}
-                      onChange={(e) => setPrinter((prev) => ({ ...prev, activeTemplateId: e.target.value }))}
+                      value={overrideTemplateId || printer.activeTemplateId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        if (overrideTemplateId) {
+                          setOverrideTemplateId(nextId);
+                        } else {
+                          setPrinter((prev) => ({ ...prev, activeTemplateId: nextId }));
+                        }
+                      }}
                     >
                       {templates.map((t) => (
                         <option key={t.id} value={t.id}>

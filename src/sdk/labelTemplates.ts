@@ -12,6 +12,7 @@ export type LabelFieldKey =
   | 'qty'
   | 'location'
   | 'remark'
+  | 'statusTag'
   | 'qr';
 
 export interface LabelElementLayout {
@@ -67,6 +68,7 @@ export interface LabelDataItem {
   stock: number; // 当前库存数量
   location?: string;
   remark?: string;
+  statusTag?: string;
   mode: 'out' | 'in' | 'bom';
   copies?: number;
 }
@@ -85,6 +87,7 @@ export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
 };
 
 export const CURRENT_BUILTIN_LAYOUT_VERSION = 4;
+export const BOM_UNMATCHED_TEMPLATE_ID = 'tpl_bom_unmatched_40x30';
 
 export function createBuiltinTemplates(): LabelTemplate[] {
   return [
@@ -154,6 +157,29 @@ export function createBuiltinTemplates(): LabelTemplate[] {
         { key: 'remark', label: '备注', visible: true, prefix: '', x: 33.4, y: 35.8, width: 14.8, height: 3.0, fontSizeMm: 2.0, bold: false, align: 'center' },
       ],
     },
+    {
+      id: BOM_UNMATCHED_TEMPLATE_ID,
+      name: 'BOM直打未匹配 40×30mm（无码）',
+      layoutVersion: CURRENT_BUILTIN_LAYOUT_VERSION,
+      widthMm: 40,
+      heightMm: 30,
+      showBorder: false,
+      showDivider: true,
+      dividerY: 5.1,
+      elements: [
+        { key: 'model', label: '型号', visible: true, prefix: '', x: 1.5, y: 1.5, width: 19.6, height: 3.3, fontSizeMm: 2.4, bold: true, align: 'left' },
+        { key: 'statusTag', label: '状态标记', visible: true, prefix: '未匹配', x: 21.5, y: 1.5, width: 8.2, height: 3.1, fontSizeMm: 2.0, bold: true, align: 'center' },
+        { key: 'qty', label: '数量', visible: true, prefix: '数量:', x: 30.1, y: 1.6, width: 8.4, height: 3.1, fontSizeMm: 2.2, bold: true, align: 'right' },
+        { key: 'productName', label: '物料名称', visible: true, prefix: '名:', x: 1.5, y: 5.6, width: 37.0, height: 5.4, fontSizeMm: 2.2, bold: false, align: 'left' },
+        { key: 'category', label: '商品类别', visible: true, prefix: '类:', x: 1.5, y: 11.2, width: 37.0, height: 4.5, fontSizeMm: 2.05, bold: false, align: 'left' },
+        { key: 'partNo', label: '商品编号', visible: true, prefix: '编:', x: 1.5, y: 16.0, width: 37.0, height: 3.1, fontSizeMm: 2.2, bold: true, align: 'left' },
+        { key: 'package', label: '封装', visible: true, prefix: '封:', x: 1.5, y: 19.2, width: 37.0, height: 3.0, fontSizeMm: 2.1, bold: false, align: 'left' },
+        { key: 'brand', label: '品牌', visible: true, prefix: '牌:', x: 1.5, y: 22.3, width: 37.0, height: 3.0, fontSizeMm: 2.1, bold: false, align: 'left' },
+        { key: 'location', label: '库位', visible: true, prefix: '位:', x: 1.5, y: 25.4, width: 18.0, height: 3.0, fontSizeMm: 2.0, bold: false, align: 'left' },
+        { key: 'remark', label: '备注/位号', visible: true, prefix: '注:', x: 20.0, y: 25.4, width: 18.5, height: 3.0, fontSizeMm: 2.0, bold: false, align: 'right' },
+        { key: 'qr', label: '二维码', visible: false, prefix: '', x: 26.5, y: 16.2, width: 12.0, height: 12.0, fontSizeMm: 0, bold: false, align: 'center' },
+      ],
+    },
   ];
 }
 
@@ -210,6 +236,12 @@ export function resolveFieldText(
       return `${el.prefix}${safeVal(item.location)}`;
     case 'remark':
       return `${el.prefix}${item.remark ? item.remark.trim() : item.partCode || ''}`;
+    case 'statusTag': {
+      const pfx = (el.prefix || '').trim();
+      const tag = (item.statusTag || '').trim();
+      if (pfx && tag) return pfx;
+      return pfx || tag || '未匹配';
+    }
     case 'qr':
       return buildLabelQrPayload(item, qtySource);
     default:
